@@ -42,11 +42,11 @@
     const root = card.shadowRoot;
     update();
     return {
-      calls, hass, root, update, state,
+      card, calls, hass, root, update, state,
       position: (value) => state(config.position_entity, value),
       button: (id) => root.getElementById(id),
       slots: () => [...root.querySelectorAll(".compartment")],
-      exposed: () => [...root.querySelectorAll('[aria-current="true"]')].map((node) => node.firstChild.textContent),
+      exposed: () => [...root.querySelectorAll('[aria-current="true"]')].map((node) => `Compartment ${node.firstChild.textContent}`),
       contents: () => [...root.querySelectorAll(".compartment span:nth-child(2)")].map((node) => node.textContent),
     };
   };
@@ -59,6 +59,72 @@
       equal(card.exposed(), ["Compartment 1"]);
       equal(card.slots()[0].querySelector(".badge").hidden, false);
       equal(card.slots()[1].querySelector(".badge").hidden, true);
+    });
+    await test("the exposed compartment is at 6 o'clock and CW/CCW numbering mirrors the ring", () => {
+      for (const direction of ["cw", "ccw"]) {
+        const card = setup({ numbering_direction: direction });
+        card.card.style.width = "320px";
+        card.position(6);
+        const boxes = card.slots().map((slot) => slot.getBoundingClientRect());
+        const tray = card.root.querySelector(".tray").getBoundingClientRect();
+        const x = (box) => (box.left + box.right) / 2;
+        equal(Math.abs(tray.width - tray.height) < 1, true);
+        equal(Math.abs(x(boxes[5]) - x(tray)) < 1, true);
+        equal(boxes[5].bottom === Math.max(...boxes.map((box) => box.bottom)), true);
+        equal(direction === "cw" ? x(boxes[0]) < x(tray) : x(boxes[0]) > x(tray), true);
+        equal(direction === "cw" ? x(boxes[4]) > x(tray) : x(boxes[4]) < x(tray), true);
+        for (const [index, a] of boxes.entries()) {
+          equal(boxes.slice(index + 1).some((b) => (
+            a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+          )), false);
+        }
+        card.position(1);
+        equal(card.slots()[0].getBoundingClientRect().bottom, boxes[5].bottom);
+        equal(card.contents(), ["Food 1", "Food 2", "Food 3", "Food 4", "Food 5", "Food 6"]);
+      }
+    });
+    await test("tapping a compartment sets the HA position helper without rotating or editing contents", async () => {
+      const positionEntity = "input_number.feeder_position";
+      const card = setup({ position_entity: positionEntity });
+      const contents = card.contents();
+      card.position("unknown");
+      card.slots()[3].click();
+      await flush();
+      equal(card.calls, [["input_number", "set_value", { value: 4 }, { entity_id: positionEntity }]]);
+      equal(card.exposed(), []);
+      equal(card.button("fed").disabled, true);
+      equal(card.button("editor").hidden, true);
+      card.position("4.0");
+      equal(card.exposed(), ["Compartment 4"]);
+      equal(card.contents(), contents);
+      card.button("edit-mode").click();
+      card.slots()[1].click();
+      equal(card.button("edit-mode").getAttribute("aria-pressed"), "true");
+      card.button("empty").click();
+      await flush();
+      equal(card.calls, [
+        ["input_number", "set_value", { value: 4 }, { entity_id: positionEntity }],
+        setValue(2, "Empty"),
+      ]);
+      equal(card.exposed(), ["Compartment 4"]);
+    });
+    await test("a configured script receives the tapped compartment for sensor-backed setups", async () => {
+      const script = "script.set_feeder_position";
+      const card = setup({ set_position_action: script });
+      equal(card.slots()[4].disabled, true);
+      card.state(script, "off");
+      card.slots()[4].click();
+      await flush();
+      equal(card.calls, [["script", "set_feeder_position", { position: 5 }, undefined]]);
+      equal(card.exposed(), ["Compartment 1"]);
+      card.position(5);
+      equal(card.exposed(), ["Compartment 5"]);
+      card.hass.callService = async () => { throw new Error("offline"); };
+      card.update();
+      card.slots()[0].click();
+      await flush();
+      equal(card.button("message").textContent, "Could not mark compartment 1 exposed: offline");
+      equal(card.exposed(), ["Compartment 5"]);
     });
     await test("CW and CCW call separate button domains; reported positions wrap without moving contents", async () => {
       const card = setup();
@@ -201,6 +267,8 @@
         [{ contents_entities: [] }, "contents_entities"],
         [{ contents_entities: undefined }, "contents_entities"],
         [{ contents_entities: Array(6).fill(entity(1)) }, "contents_entities"],
+        [{ numbering_direction: "backwards" }, "numbering_direction"],
+        [{ set_position_action: "button.feeder_cw" }, "set_position_action"],
         [{ cw_action: "switch.wrong_domain" }, "cw_action"],
         [{ ccw_action: { action: "invalid" } }, "ccw_action"],
       ];

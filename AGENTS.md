@@ -15,9 +15,10 @@ This repository is for a custom Home Assistant Lovelace card, not feeder firmwar
 ## Behavior to preserve
 
 - Use **compartment** for a food slot and **exposed compartment** for the one the pet can access. Derive tray size from `contents_entities`; use six compartments in the example configuration only.
-- Keep compartment IDs stable when the tray rotates. Only the exposed indicator changes; contents stay associated with their original compartment. The tray is circular: moving past either end wraps to the other end.
+- Keep compartment IDs and contents stable when the tray rotates. Arrange the circular tray around the confirmed exposed compartment at 6 o'clock. Numbering direction controls visual order only; moving past either end wraps to the other end.
 - Route CW and CCW through separate configured Home Assistant actions. Support physical `button` and helper `input_button` entities via their respective press actions. Don't infer that the tray moved just because a call succeeded.
 - Read the exposed position from Home Assistant. Handle unknown, unavailable, and out-of-range values without guessing a compartment. Don't treat missing contents data as a confirmed **Empty** state.
+- Manual position selection writes through Home Assistant; it never calls the CW or CCW rotation actions and is not shown as confirmed until Home Assistant reports it.
 - Persist compartment contents through Home Assistant rather than browser-local state. Editing a compartment changes only its contents. **Fed** clears only the confirmed exposed compartment and never triggers rotation. If there's no valid exposed position, disable **Fed**.
 - Give controls accessible names and distinguish the exposed compartment with more than color alone.
 

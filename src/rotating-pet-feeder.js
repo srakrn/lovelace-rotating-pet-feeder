@@ -25,6 +25,23 @@
     throw new Error(`${key} must be a button/input_button entity ID or an action with domain.service.`);
   }
 
+  function positionAction(config) {
+    const script = config.set_position_action;
+    if (script !== undefined) {
+      if (!isEntityId(script) || !script.startsWith("script.") || script === "script.turn_on") {
+        throw new Error("set_position_action must be a script entity ID.");
+      }
+      return { domain: "script", service: script.slice("script.".length), entity: script };
+    }
+    if (config.position_entity.startsWith("input_number.")) {
+      return {
+        domain: "input_number", service: "set_value", entity: config.position_entity,
+        target: { entity_id: config.position_entity },
+      };
+    }
+    return null;
+  }
+
   function normalizeConfig(config) {
     if (!isEntityId(config.position_entity)) {
       throw new Error("position_entity must be an entity ID.");
@@ -35,9 +52,15 @@
         new Set(contents).size !== contents.length) {
       throw new Error("contents_entities must be a non-empty list of distinct input_text entity IDs.");
     }
+    const numbering = config.numbering_direction === undefined ? "cw" : config.numbering_direction;
+    if (numbering !== "cw" && numbering !== "ccw") {
+      throw new Error("numbering_direction must be cw or ccw.");
+    }
     return {
       contents: [...contents],
       position: config.position_entity,
+      setPosition: positionAction(config),
+      numbering,
       cw: rotationAction(config.cw_action, "cw_action"),
       ccw: rotationAction(config.ccw_action, "ccw_action"),
       title: config.title ?? "Rotating pet feeder",
@@ -55,21 +78,39 @@
     <style>
       :host { display: block; }
       [hidden] { display: none !important; }
-      ha-card { padding: 16px; }
+      ha-card { display: block; padding: 16px; }
       h2 { font-size: 1.25rem; margin: 0 0 8px; }
       p { margin: 0 0 12px; }
-      .tray { list-style: none; margin: 0 0 16px; padding: 0; display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; }
-      .tray li { min-width: 0; display: flex; }
+      .tray-scroll { overflow-x: auto; margin-bottom: 16px; }
+      .tray { position: relative; isolation: isolate; list-style: none; margin: 0 auto; padding: 0;
+        width: clamp(var(--min-diameter), 100%, 26rem); aspect-ratio: 1;
+        --tray-divider: var(--divider-color, #888);
+        --tray-surface: var(--secondary-background-color, #eaeaea); }
+      .tray::before, .tray::after { content: ""; position: absolute; border-radius: 50%;
+        border: 1px solid var(--tray-divider); pointer-events: none; z-index: -1; }
+      .tray::before { inset: 1px; background: var(--tray-surface); }
+      .tray[data-divided]::before {
+        background: repeating-conic-gradient(from calc(180deg - var(--sector) / 2),
+          var(--tray-divider) 0deg .5deg, transparent .5deg var(--sector)), var(--tray-surface); }
+      .tray::after { inset: 41%; background: var(--card-background-color, var(--tray-surface)); }
+      .tray li { position: absolute; width: 78px; height: 78px;
+        left: calc(50% + (50% - 43px) * var(--x)); top: calc(50% + (50% - 43px) * var(--y));
+        transform: translate(-50%, -50%); }
       button, input { font: inherit; color: inherit; }
       button { background: var(--card-background-color, transparent); border: 1px solid currentColor;
         border-radius: 8px; min-height: 44px; padding: 8px 12px; cursor: pointer; }
       button:focus-visible, input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
       button:disabled { opacity: .55; cursor: not-allowed; }
-      .compartment { width: 100%; text-align: start; border: 2px solid var(--divider-color, #888); }
+      .compartment { box-sizing: border-box; width: 100%; height: 100%; padding: 2px 4px;
+        display: flex; flex-direction: column; align-items: stretch; justify-content: center;
+        text-align: center; line-height: 1.2; font-size: .85rem; border: 2px solid var(--tray-divider);
+        background: var(--ha-card-background, var(--card-background-color, white)); }
       .compartment[aria-current="true"] { border-color: var(--primary-color, currentColor); }
-      .compartment span { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
+      .compartment .number { font-size: 1rem; font-weight: bold; }
+      .compartment .food { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+        overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
       .badge { font-weight: bold; }
+      #edit-mode[aria-pressed="true"] { border-color: var(--primary-color, currentColor); font-weight: bold; }
       .actions { display: flex; flex-wrap: wrap; gap: 8px; }
       form { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--divider-color, #888); }
       label { display: block; font-weight: bold; margin-bottom: 6px; }
@@ -81,11 +122,13 @@
     <ha-card>
       <h2 id="title"></h2>
       <p id="position" role="status"></p>
-      <ol class="tray" aria-label="Compartments"></ol>
+      <div class="tray-scroll"><ol class="tray" role="list" aria-label="Compartments"></ol></div>
+      <p id="tray-help" role="status" hidden></p>
       <div class="actions">
         <button type="button" id="cw" disabled>Clockwise (CW)</button>
         <button type="button" id="ccw" disabled>Counterclockwise (CCW)</button>
         <button type="button" id="fed" disabled>Fed</button>
+        <button type="button" id="edit-mode" aria-pressed="false" hidden>Edit contents</button>
       </div>
       <form id="editor" hidden>
         <label for="contents"></label>
@@ -109,6 +152,8 @@
     #config;
     #compartments = [];
     #editing = null;
+    #editMode = false;
+    #anchor = null;
     #pending = false;
     #ui;
 
@@ -121,6 +166,11 @@
       this.#ui.label = root.querySelector("label");
       this.#ui.cw.onclick = () => this.#rotate("cw");
       this.#ui.ccw.onclick = () => this.#rotate("ccw");
+      this.#ui["edit-mode"].onclick = () => {
+        this.#editMode = !this.#editMode;
+        if (!this.#editMode && this.#editing !== null) this.#closeEditor();
+        else this.#render();
+      };
       this.#ui.fed.onclick = () => {
         const position = this.#position();
         if (position !== null) void this.#write(position, EMPTY);
@@ -144,23 +194,35 @@
     setConfig(config) {
       this.#config = normalizeConfig(config);
       this.#editing = null;
+      this.#editMode = false;
+      this.#anchor = null;
       setText(this.#ui.message, "");
       setText(this.#ui.title, String(this.#config.title));
+      const count = this.#config.contents.length;
+      const step = 2 * Math.PI / count;
+      const minimumRadius = count === 1 ? 0 : Math.SQRT2 * 82 / (2 * Math.sin(step / 2));
+      this.#ui.tray.style.setProperty("--min-diameter", `${Math.max(180, Math.ceil(86 + 2 * minimumRadius))}px`);
+      this.#ui.tray.style.setProperty("--sector", `${360 / count}deg`);
+      this.#ui.tray.toggleAttribute("data-divided", count > 1);
       this.#compartments = this.#config.contents.map((_, index) => {
         const id = index + 1;
         const item = document.createElement("li");
         const button = document.createElement("button");
         button.type = "button";
         button.className = "compartment";
-        button.setAttribute("aria-controls", "editor");
         const label = document.createElement("span");
-        label.textContent = `Compartment ${id}`;
+        label.className = "number";
+        label.textContent = String(id);
         const contents = document.createElement("span");
+        contents.className = "food";
         const exposed = document.createElement("span");
         exposed.className = "badge";
         exposed.textContent = "Exposed";
         button.append(label, contents, exposed);
-        button.onclick = () => this.#openEditor(id);
+        button.onclick = () => {
+          if (this.#config.setPosition && !this.#editMode) this.#setPosition(id);
+          else this.#openEditor(id);
+        };
         item.append(button);
         return { item, button, contents, exposed };
       });
@@ -174,7 +236,7 @@
     }
 
     getCardSize() {
-      return 2 + Math.ceil(this.#compartments.length / 3);
+      return 10;
     }
 
     #entity(id) {
@@ -195,29 +257,60 @@
       return Boolean(this.#hass && typeof state === "string" && state !== "unavailable");
     }
 
-    #canRotate(action) {
+    #canCallAction(action) {
       const entity = action.entity ? this.#entity(action.entity) : null;
-      // Button entities can be "unknown" until pressed for the first time.
+      // An existing entity in "unknown" state can still receive an action.
       return Boolean(this.#hass && (!action.entity || (entity && entity.state !== "unavailable")));
+    }
+
+    #layout(anchor) {
+      if (anchor === this.#anchor) return;
+      this.#anchor = anchor;
+      const step = 2 * Math.PI / this.#compartments.length;
+      const direction = this.#config.numbering === "ccw" ? -1 : 1;
+      this.#compartments.forEach(({ item }, index) => {
+        const angle = Math.PI + (index + 1 - anchor) * direction * step;
+        item.style.setProperty("--x", Math.sin(angle).toFixed(6));
+        item.style.setProperty("--y", (-Math.cos(angle)).toFixed(6));
+      });
     }
 
     #render() {
       if (!this.#config) return;
       const ui = this.#ui;
       const position = this.#position();
+      const override = this.#config.setPosition;
+      const canSetPosition = Boolean(override && this.#canCallAction(override));
+      const setMode = Boolean(override && !this.#editMode);
+      this.#layout(position ?? 1);
+      ui["edit-mode"].hidden = ui["tray-help"].hidden = !override;
+      ui["edit-mode"].disabled = this.#pending;
+      ui["edit-mode"].setAttribute("aria-pressed", String(this.#editMode));
+      setText(ui["tray-help"], !setMode ? "Tap a compartment to edit its contents."
+        : canSetPosition ? "Tap a compartment to mark it exposed. This doesn't rotate the tray."
+          : "Manual position control is unavailable. You can still edit contents.");
       setText(ui.position, position === null ? "Exposed compartment: unknown" : `Exposed compartment: ${position}`);
       this.#compartments.forEach(({ button, contents, exposed }, index) => {
         const id = index + 1;
         const state = this.#helper(id)?.state;
         const current = id === position;
-        setText(contents, unavailable(state) ? "Contents unknown" : state);
+        const food = unavailable(state) ? "Contents unknown" : state;
+        setText(contents, food);
+        button.title = food;
+        button.setAttribute("aria-label", `${setMode ? "Mark" : "Edit"} compartment ${id}${setMode ? " exposed" : " contents"}: ${food}${current ? " (currently exposed)" : ""}`);
         button.setAttribute("aria-current", String(current));
-        button.setAttribute("aria-expanded", String(id === this.#editing));
-        button.disabled = this.#pending;
+        if (setMode) {
+          button.removeAttribute("aria-controls");
+          button.removeAttribute("aria-expanded");
+        } else {
+          button.setAttribute("aria-controls", "editor");
+          button.setAttribute("aria-expanded", String(id === this.#editing));
+        }
+        button.disabled = this.#pending || (setMode && !canSetPosition);
         exposed.hidden = !current;
       });
-      ui.cw.disabled = this.#pending || !this.#canRotate(this.#config.cw);
-      ui.ccw.disabled = this.#pending || !this.#canRotate(this.#config.ccw);
+      ui.cw.disabled = this.#pending || !this.#canCallAction(this.#config.cw);
+      ui.ccw.disabled = this.#pending || !this.#canCallAction(this.#config.ccw);
       ui.fed.disabled = this.#pending || position === null || !this.#canWrite(position);
       ui.editor.hidden = this.#editing === null;
       if (this.#editing !== null) {
@@ -268,9 +361,18 @@
 
     #rotate(direction) {
       const { domain, service, data, target } = this.#config[direction];
-      if (this.#pending || !this.#canRotate(this.#config[direction])) return;
+      if (this.#pending || !this.#canCallAction(this.#config[direction])) return;
       void this.#run(() => this.#hass.callService(domain, service, data ?? {}, target),
         `Could not rotate ${direction === "cw" ? "clockwise" : "counterclockwise"}`);
+    }
+
+    #setPosition(id) {
+      const action = this.#config.setPosition;
+      if (this.#pending || !action || !this.#canCallAction(action)) return;
+      const { domain, service, target } = action;
+      const data = domain === "input_number" ? { value: id } : { position: id };
+      void this.#run(() => this.#hass.callService(domain, service, data, target),
+        `Could not mark compartment ${id} exposed`);
     }
 
     async #write(id, value, fromEditor = false) {

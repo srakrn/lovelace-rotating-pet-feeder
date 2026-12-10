@@ -6,8 +6,9 @@ A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards
 
 ## What the card does
 
-- **Show the tray.** Display one numbered compartment per configured contents helper, show its recorded contents, and highlight the exposed compartment.
-- **Record what's inside.** Select any compartment to edit its contents (for example, “30 g dry food”) or mark it **Empty**. Editing a compartment does not rotate the tray.
+- **Show the circular tray.** Display one numbered compartment per contents helper. The confirmed exposed compartment is highlighted at 6 o'clock. Numbers increase clockwise by default; set `numbering_direction: ccw` to reverse the visual order without changing the rotation actions.
+- **Set the exposed position.** With a writable position configured, tap the compartment that is physically exposed to record it in Home Assistant without rotating the feeder. The ring updates when Home Assistant reports the new position.
+- **Record what's inside.** Tap **Edit contents** first when manual position selection is enabled, then tap any compartment to enter its contents or mark it **Empty**. With a read-only position, just tap the compartment to edit.
 - **Rotate in either direction.** Provide **Clockwise (CW)** and **Counterclockwise (CCW)** controls. Each activates a separately configured Home Assistant action to move the tray one compartment. The exposed highlight follows the feeder position reported by Home Assistant, not the last button pressed.
 - **Mark as fed.** The **Fed** button marks only the currently exposed compartment as **Empty**. It records that the food is gone; it does not move the tray or dispense food.
 
@@ -21,7 +22,8 @@ A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards
 ```yaml
 type: custom:rotating-pet-feeder
 title: Kitchen feeder                 # optional
-position_entity: sensor.feeder_position
+position_entity: input_number.feeder_position
+numbering_direction: cw              # optional: cw or ccw
 cw_action: button.feeder_clockwise
 ccw_action: input_button.feeder_counterclockwise
 contents_entities:
@@ -33,7 +35,17 @@ contents_entities:
   - input_text.feeder_compartment_6
 ```
 
-The tray size is the number of entries in `contents_entities`. For a different tray size, list one distinct text helper per compartment. Either rotation action can also be an explicit Home Assistant action with optional `target` and `data`, for example:
+The tray size is the number of entries in `contents_entities`. For a different tray size, list one distinct text helper per compartment.
+
+### Enable tap-to-set position
+
+For the example above, create a Home Assistant **Number** helper with minimum `1`, maximum equal to the number of compartments (`6` in the example), and step `1`. Configure your feeder integration or rotation automations to update the same helper once movement is confirmed. Tap a compartment to correct the helper only when you know which compartment is physically exposed.
+
+If you already read the position from a sensor, keep `position_entity: sensor.feeder_position` and optionally add `set_position_action: script.set_feeder_position`. The card calls that script with a numeric `position` field (available as `{{ position }}` inside the script). The script must update the source used by `position_entity`; it should not rotate the feeder. Without a setter or a Number helper, the position remains read-only.
+
+### Configure rotation actions
+
+Either rotation action can also be an explicit Home Assistant action with optional `target` and `data`, for example:
 
 ```yaml
 cw_action:
