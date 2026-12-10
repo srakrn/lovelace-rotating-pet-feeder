@@ -1,12 +1,12 @@
 # Rotating Pet Feeder Card
 
-A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards/) for a pet feeder with a rotating tray. The tray has six food **compartments** by default, with only one accessible to the pet at a time. This card calls it the **exposed compartment**.
+A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards/) for a pet feeder with a rotating tray. Only one food **compartment** is accessible to the pet at a time. This card calls it the **exposed compartment**.
 
 > **Status:** v0.1 is implemented. A tagged HACS release is pending live installation verification.
 
 ## What the card does
 
-- **Show the tray.** Display each numbered compartment and its recorded contents, and highlight the exposed compartment. The compartment count is configurable.
+- **Show the tray.** Display one numbered compartment per configured contents helper, show its recorded contents, and highlight the exposed compartment.
 - **Record what's inside.** Select any compartment to edit its contents (for example, “30 g dry food”) or mark it **Empty**. Editing a compartment does not rotate the tray.
 - **Rotate in either direction.** Provide **Clockwise (CW)** and **Counterclockwise (CCW)** controls. Each activates a separately configured Home Assistant action to move the tray one compartment. The exposed highlight follows the feeder position reported by Home Assistant, not the last button pressed.
 - **Mark as fed.** The **Fed** button marks only the currently exposed compartment as **Empty**. It records that the food is gone; it does not move the tray or dispense food.
@@ -21,7 +21,6 @@ A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards
 ```yaml
 type: custom:rotating-pet-feeder
 title: Kitchen feeder                 # optional
-compartment_count: 6                  # optional; defaults to 6
 position_entity: sensor.feeder_position
 cw_action: button.feeder_clockwise
 ccw_action: input_button.feeder_counterclockwise
@@ -34,7 +33,7 @@ contents_entities:
   - input_text.feeder_compartment_6
 ```
 
-For a different tray size, set `compartment_count` and supply exactly that many distinct text helpers. Either rotation action can also be an explicit Home Assistant action with optional `target` and `data`, for example:
+The tray size is the number of entries in `contents_entities`. For a different tray size, list one distinct text helper per compartment. Either rotation action can also be an explicit Home Assistant action with optional `target` and `data`, for example:
 
 ```yaml
 cw_action:

@@ -13,12 +13,11 @@
   const setValue = (id, value) => ["input_text", "set_value", { value }, { entity_id: entity(id) }];
   const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
   const setup = (overrides = {}) => {
-    const count = overrides.compartment_count ?? 6;
     const config = {
       position_entity: "sensor.feeder_position",
       cw_action: "button.feeder_cw",
       ccw_action: "input_button.feeder_ccw",
-      contents_entities: Array.from({ length: count }, (_, i) => entity(i + 1)),
+      contents_entities: Array.from({ length: 6 }, (_, i) => entity(i + 1)),
       ...overrides,
     };
     const card = document.createElement("rotating-pet-feeder");
@@ -53,7 +52,7 @@
   };
 
   try {
-    await test("bundle registers the Lovelace element and renders six compartments by default", () => {
+    await test("bundle registers the Lovelace element and renders one compartment per helper", () => {
       const card = setup();
       equal(window.customCards[0].type, "rotating-pet-feeder");
       equal(card.slots().length, 6);
@@ -81,14 +80,16 @@
         ["input_button", "press", {}, { entity_id: "input_button.feeder_ccw" }],
       ]);
     });
-    await test("non-default tray size and explicit HA actions preserve target and data", async () => {
+    await test("three helpers define a three-compartment tray; explicit actions preserve target and data", async () => {
       const card = setup({
-        compartment_count: 3, title: "Kitchen feeder",
+        contents_entities: [entity(1), entity(2), entity(3)], title: "Kitchen feeder",
         cw_action: { action: "script.turn_on", target: { entity_id: "script.feeder" }, data: { variables: { step: 1 } } },
         ccw_action: { action: "script.feeder_ccw" },
       });
       equal(card.button("title").textContent, "Kitchen feeder");
       equal(card.slots().length, 3);
+      card.position(3);
+      equal(card.exposed(), ["Compartment 3"]);
       card.position(4);
       equal(card.exposed(), []);
       card.button("cw").click();
@@ -196,8 +197,9 @@
     });
     await test("invalid configuration is rejected with actionable errors", () => {
       const badConfig = [
-        [{ compartment_count: 0 }, "compartment_count"],
         [{ position_entity: "not-an-entity" }, "position_entity"],
+        [{ contents_entities: [] }, "contents_entities"],
+        [{ contents_entities: undefined }, "contents_entities"],
         [{ contents_entities: Array(6).fill(entity(1)) }, "contents_entities"],
         [{ cw_action: "switch.wrong_domain" }, "cw_action"],
         [{ ccw_action: { action: "invalid" } }, "ccw_action"],

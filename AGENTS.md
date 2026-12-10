@@ -14,7 +14,7 @@ This repository is for a custom Home Assistant Lovelace card, not feeder firmwar
 
 ## Behavior to preserve
 
-- Use **compartment** for a food slot and **exposed compartment** for the one the pet can access. Default to six compartments; don't hard-code six in rendering or position logic.
+- Use **compartment** for a food slot and **exposed compartment** for the one the pet can access. Derive tray size from `contents_entities`; use six compartments in the example configuration only.
 - Keep compartment IDs stable when the tray rotates. Only the exposed indicator changes; contents stay associated with their original compartment. The tray is circular: moving past either end wraps to the other end.
 - Route CW and CCW through separate configured Home Assistant actions. Support physical `button` and helper `input_button` entities via their respective press actions. Don't infer that the tray moved just because a call succeeded.
 - Read the exposed position from Home Assistant. Handle unknown, unavailable, and out-of-range values without guessing a compartment. Don't treat missing contents data as a confirmed **Empty** state.
@@ -23,4 +23,4 @@ This repository is for a custom Home Assistant Lovelace card, not feeder firmwar
 
 ## Verification when implementing
 
-Cover the default and a non-default tray size, both rotation actions, wraparound position updates, editing a non-exposed compartment, and **Fed** with both a valid and an unavailable position. Verify that rotation leaves contents unchanged and that **Fed** never calls either rotation action.
+Cover the six-compartment example and a different tray size, both rotation actions, wraparound position updates, editing a non-exposed compartment, and **Fed** with both a valid and an unavailable position. Verify that rotation leaves contents unchanged and that **Fed** never calls either rotation action.

@@ -26,21 +26,16 @@
   }
 
   function normalizeConfig(config) {
-    const count = config.compartment_count === undefined ? 6 : config.compartment_count;
-    if (!Number.isSafeInteger(count) || count < 1) {
-      throw new Error("compartment_count must be a positive integer.");
-    }
     if (!isEntityId(config.position_entity)) {
       throw new Error("position_entity must be an entity ID.");
     }
     const contents = config.contents_entities;
-    if (!Array.isArray(contents) || contents.length !== count ||
+    if (!Array.isArray(contents) || contents.length === 0 ||
         [...contents].some((entity) => !isEntityId(entity) || !entity.startsWith("input_text.")) ||
-        new Set(contents).size !== count) {
-      throw new Error(`contents_entities must contain ${count} distinct input_text entity IDs.`);
+        new Set(contents).size !== contents.length) {
+      throw new Error("contents_entities must be a non-empty list of distinct input_text entity IDs.");
     }
     return {
-      count,
       contents: [...contents],
       position: config.position_entity,
       cw: rotationAction(config.cw_action, "cw_action"),
@@ -151,7 +146,7 @@
       this.#editing = null;
       setText(this.#ui.message, "");
       setText(this.#ui.title, String(this.#config.title));
-      this.#compartments = Array.from({ length: this.#config.count }, (_, index) => {
+      this.#compartments = this.#config.contents.map((_, index) => {
         const id = index + 1;
         const item = document.createElement("li");
         const button = document.createElement("button");
@@ -179,7 +174,7 @@
     }
 
     getCardSize() {
-      return 2 + Math.ceil((this.#config?.count ?? 6) / 3);
+      return 2 + Math.ceil(this.#compartments.length / 3);
     }
 
     #entity(id) {
@@ -187,7 +182,7 @@
     }
 
     #position() {
-      return this.#config ? exposedPosition(this.#entity(this.#config.position)?.state, this.#config.count) : null;
+      return this.#config ? exposedPosition(this.#entity(this.#config.position)?.state, this.#config.contents.length) : null;
     }
 
     #helper(id) {
