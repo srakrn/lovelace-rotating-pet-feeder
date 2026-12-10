@@ -109,7 +109,6 @@
       .compartment .number { font-size: 1rem; font-weight: bold; }
       .compartment .food { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
         overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
-      #edit-mode[aria-pressed="true"] { border-color: var(--primary-color, currentColor); font-weight: bold; }
       .actions { display: flex; flex-wrap: wrap; gap: 8px; }
       form { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--divider-color, #888); }
       label { display: block; font-weight: bold; margin-bottom: 6px; }
@@ -122,12 +121,10 @@
       <h2 id="title"></h2>
       <p id="position" role="status"></p>
       <div class="tray-scroll"><ol class="tray" role="list" aria-label="Compartments"></ol></div>
-      <p id="tray-help" role="status" hidden></p>
       <div class="actions">
         <button type="button" id="cw" disabled>Clockwise (CW)</button>
         <button type="button" id="ccw" disabled>Counterclockwise (CCW)</button>
         <button type="button" id="fed" disabled>Fed</button>
-        <button type="button" id="edit-mode" aria-pressed="false" hidden>Edit contents</button>
       </div>
       <form id="editor" hidden>
         <label for="contents"></label>
@@ -136,6 +133,7 @@
         <div class="actions">
           <button type="submit" id="save">Save contents</button>
           <button type="button" id="empty">Mark Empty</button>
+          <button type="button" id="set-position" hidden>Set as exposed</button>
           <button type="button" id="cancel">Cancel</button>
         </div>
       </form>
@@ -151,7 +149,6 @@
     #config;
     #compartments = [];
     #editing = null;
-    #editMode = false;
     #anchor = null;
     #pending = false;
     #ui;
@@ -165,10 +162,8 @@
       this.#ui.label = root.querySelector("label");
       this.#ui.cw.onclick = () => this.#rotate("cw");
       this.#ui.ccw.onclick = () => this.#rotate("ccw");
-      this.#ui["edit-mode"].onclick = () => {
-        this.#editMode = !this.#editMode;
-        if (!this.#editMode && this.#editing !== null) this.#closeEditor();
-        else this.#render();
+      this.#ui["set-position"].onclick = () => {
+        if (this.#editing !== null) this.#setPosition(this.#editing);
       };
       this.#ui.fed.onclick = () => {
         const position = this.#position();
@@ -193,7 +188,6 @@
     setConfig(config) {
       this.#config = normalizeConfig(config);
       this.#editing = null;
-      this.#editMode = false;
       this.#anchor = null;
       setText(this.#ui.message, "");
       setText(this.#ui.title, String(this.#config.title));
@@ -209,16 +203,14 @@
         const button = document.createElement("button");
         button.type = "button";
         button.className = "compartment";
+        button.setAttribute("aria-controls", "editor");
         const label = document.createElement("span");
         label.className = "number";
         label.textContent = String(id);
         const contents = document.createElement("span");
         contents.className = "food";
         button.append(label, contents);
-        button.onclick = () => {
-          if (this.#config.setPosition && !this.#editMode) this.#setPosition(id);
-          else this.#openEditor(id);
-        };
+        button.onclick = () => this.#openEditor(id);
         item.append(button);
         return { item, button, contents };
       });
@@ -275,16 +267,7 @@
       if (!this.#config) return;
       const ui = this.#ui;
       const position = this.#position();
-      const override = this.#config.setPosition;
-      const canSetPosition = Boolean(override && this.#canCallAction(override));
-      const setMode = Boolean(override && !this.#editMode);
       this.#layout(position ?? 1);
-      ui["edit-mode"].hidden = ui["tray-help"].hidden = !override;
-      ui["edit-mode"].disabled = this.#pending;
-      ui["edit-mode"].setAttribute("aria-pressed", String(this.#editMode));
-      setText(ui["tray-help"], !setMode ? "Tap a compartment to edit its contents."
-        : canSetPosition ? "Tap a compartment to mark it exposed. This doesn't rotate the tray."
-          : "Manual position control is unavailable. You can still edit contents.");
       setText(ui.position, position === null ? "Exposed compartment: unknown" : `Exposed compartment: ${position}`);
       this.#compartments.forEach(({ button, contents }, index) => {
         const id = index + 1;
@@ -293,16 +276,10 @@
         const food = unavailable(state) ? "Contents unknown" : state;
         setText(contents, food);
         button.title = food;
-        button.setAttribute("aria-label", `${setMode ? "Mark" : "Edit"} compartment ${id}${setMode ? " exposed" : " contents"}: ${food}${current ? " (currently exposed)" : ""}`);
+        button.setAttribute("aria-label", `Edit compartment ${id} contents: ${food}${current ? " (currently exposed)" : ""}`);
         button.setAttribute("aria-current", String(current));
-        if (setMode) {
-          button.removeAttribute("aria-controls");
-          button.removeAttribute("aria-expanded");
-        } else {
-          button.setAttribute("aria-controls", "editor");
-          button.setAttribute("aria-expanded", String(id === this.#editing));
-        }
-        button.disabled = this.#pending || (setMode && !canSetPosition);
+        button.setAttribute("aria-expanded", String(id === this.#editing));
+        button.disabled = this.#pending;
       });
       ui.cw.disabled = this.#pending || !this.#canCallAction(this.#config.cw);
       ui.ccw.disabled = this.#pending || !this.#canCallAction(this.#config.ccw);
@@ -310,6 +287,13 @@
       ui.editor.hidden = this.#editing === null;
       if (this.#editing !== null) {
         const writable = this.#canWrite(this.#editing);
+        const setter = this.#config.setPosition;
+        const canSetPosition = setter && this.#canCallAction(setter);
+        const setButton = ui["set-position"];
+        setButton.hidden = !setter;
+        setButton.disabled = this.#pending || !canSetPosition || position === this.#editing;
+        setButton.title = position === this.#editing ? "This compartment is already exposed."
+          : !canSetPosition ? "Manual position control is unavailable." : "";
         ui.save.disabled = ui.empty.disabled = this.#pending || !writable;
         ui.contents.readOnly = this.#pending;
         ui.cancel.disabled = this.#pending;
@@ -363,7 +347,7 @@
 
     #setPosition(id) {
       const action = this.#config.setPosition;
-      if (this.#pending || !action || !this.#canCallAction(action)) return;
+      if (this.#pending || id === this.#position() || !action || !this.#canCallAction(action)) return;
       const { domain, service, target } = action;
       const data = domain === "input_number" ? { value: id } : { position: id };
       void this.#run(() => this.#hass.callService(domain, service, data, target),

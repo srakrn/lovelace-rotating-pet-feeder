@@ -7,8 +7,8 @@ A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards
 ## What the card does
 
 - **Show the circular tray.** Display one numbered compartment per contents helper. The confirmed exposed compartment is highlighted at 6 o'clock. Numbers increase clockwise by default; set `numbering_direction: ccw` to reverse the visual order without changing the rotation actions.
-- **Set the exposed position.** With a writable position configured, tap the compartment that is physically exposed to record it in Home Assistant without rotating the feeder. The ring updates when Home Assistant reports the new position.
-- **Record what's inside.** Tap **Edit contents** first when manual position selection is enabled, then tap any compartment to enter its contents or mark it **Empty**. With a read-only position, just tap the compartment to edit.
+- **Record what's inside.** Tap any compartment to open its contents textbox. Edit and save the text, or choose **Mark Empty**.
+- **Set the exposed position.** With a writable position configured, tap the compartment that is physically exposed and choose **Set as exposed**. This records the position without rotating the feeder or saving any contents edits. The ring updates when Home Assistant reports the new position.
 - **Rotate in either direction.** Provide **Clockwise (CW)** and **Counterclockwise (CCW)** controls. Each activates a separately configured Home Assistant action to move the tray one compartment. The exposed highlight follows the feeder position reported by Home Assistant, not the last button pressed.
 - **Mark as fed.** The **Fed** button marks only the currently exposed compartment as **Empty**. It records that the food is gone; it does not move the tray or dispense food.
 
@@ -37,9 +37,9 @@ contents_entities:
 
 The tray size is the number of entries in `contents_entities`. For a different tray size, list one distinct text helper per compartment.
 
-### Enable tap-to-set position
+### Enable manual position selection
 
-For the example above, create a Home Assistant **Number** helper with minimum `1`, maximum equal to the number of compartments (`6` in the example), and step `1`. Configure your feeder integration or rotation automations to update the same helper once movement is confirmed. Tap a compartment to correct the helper only when you know which compartment is physically exposed.
+For the example above, create a Home Assistant **Number** helper with minimum `1`, maximum equal to the number of compartments (`6` in the example), and step `1`. Configure your feeder integration or rotation automations to update the same helper once movement is confirmed. Use **Set as exposed** only when you know which compartment is physically exposed.
 
 If you already read the position from a sensor, keep `position_entity: sensor.feeder_position` and optionally add `set_position_action: script.set_feeder_position`. The card calls that script with a numeric `position` field (available as `{{ position }}` inside the script). The script must update the source used by `position_entity`; it should not rotate the feeder. Without a setter or a Number helper, the position remains read-only.
 

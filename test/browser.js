@@ -84,23 +84,29 @@
         equal(card.contents(), ["Food 1", "Food 2", "Food 3", "Food 4", "Food 5", "Food 6"]);
       }
     });
-    await test("tapping a compartment sets the HA position helper without rotating or editing contents", async () => {
+    await test("one tap opens the editor; Set as exposed updates only the HA position and preserves drafts", async () => {
       const positionEntity = "input_number.feeder_position";
       const card = setup({ position_entity: positionEntity });
       const contents = card.contents();
       card.position("unknown");
       card.slots()[3].click();
+      equal(card.button("editor").hidden, false);
+      equal(card.root.activeElement, card.button("contents"));
+      equal(card.button("contents").value, "Food 4");
+      equal(card.calls, []);
+      card.button("contents").value = "Unsaved refill";
+      card.button("set-position").click();
       await flush();
       equal(card.calls, [["input_number", "set_value", { value: 4 }, { entity_id: positionEntity }]]);
       equal(card.exposed(), []);
       equal(card.button("fed").disabled, true);
-      equal(card.button("editor").hidden, true);
       card.position("4.0");
       equal(card.exposed(), ["Compartment 4"]);
       equal(card.contents(), contents);
-      card.button("edit-mode").click();
+      equal(card.button("contents").value, "Unsaved refill");
+      equal(card.button("set-position").disabled, true);
       card.slots()[1].click();
-      equal(card.button("edit-mode").getAttribute("aria-pressed"), "true");
+      equal(card.button("contents").value, "Food 2");
       card.button("empty").click();
       await flush();
       equal(card.calls, [
@@ -109,12 +115,14 @@
       ]);
       equal(card.exposed(), ["Compartment 4"]);
     });
-    await test("a configured script receives the tapped compartment for sensor-backed setups", async () => {
+    await test("Set as exposed calls the configured script with the selected compartment", async () => {
       const script = "script.set_feeder_position";
       const card = setup({ set_position_action: script });
-      equal(card.slots()[4].disabled, true);
-      card.state(script, "off");
       card.slots()[4].click();
+      equal(card.button("set-position").disabled, true);
+      equal(card.button("save").disabled, false);
+      card.state(script, "off");
+      card.button("set-position").click();
       await flush();
       equal(card.calls, [["script", "set_feeder_position", { position: 5 }, undefined]]);
       equal(card.exposed(), ["Compartment 1"]);
@@ -123,6 +131,7 @@
       card.hass.callService = async () => { throw new Error("offline"); };
       card.update();
       card.slots()[0].click();
+      card.button("set-position").click();
       await flush();
       equal(card.button("message").textContent, "Could not mark compartment 1 exposed: offline");
       equal(card.exposed(), ["Compartment 5"]);
@@ -193,6 +202,7 @@
     await test("editing a non-exposed compartment survives HA updates and persists only that helper", async () => {
       const card = setup();
       card.slots()[2].click();
+      equal(card.button("set-position").hidden, true);
       const input = card.button("contents");
       equal(card.root.activeElement, input);
       equal(input.value, "Food 3");
