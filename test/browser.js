@@ -173,6 +173,71 @@
         ["input_button", "press", {}, { entity_id: "input_button.feeder_ccw" }],
       ]);
     });
+    await test("assumed tracking saves both turns to the helper without feeder feedback", async () => {
+      const positionEntity = "input_number.feeder_position";
+      const card = setup({ position_mode: "assumed", position_entity: positionEntity });
+      const contents = card.contents();
+      const record = (value) => ["input_number", "set_value", { value }, { entity_id: positionEntity }];
+      card.button("cw").click();
+      await flush();
+      equal(card.calls, [["button", "press", {}, { entity_id: "button.feeder_cw" }], record(6)]);
+      equal(card.button("fed").disabled, true);
+      card.position(6);
+      await flush();
+      equal(card.exposed(), ["Compartment 6"]);
+      equal(card.button("ccw").disabled, false);
+      card.button("ccw").click();
+      await flush();
+      equal(card.calls.slice(2), [["input_button", "press", {}, { entity_id: "input_button.feeder_ccw" }], record(1)]);
+      card.position(1);
+      await flush();
+      equal(card.exposed(), ["Compartment 1"]);
+      equal(card.contents(), contents);
+      card.button("fed").click();
+      await flush();
+      equal(card.calls.slice(4), [setValue(1, "Empty")]);
+    });
+    await test("assumed tracking recovers through manual alignment after a failed helper write", async () => {
+      const positionEntity = "input_number.feeder_position";
+      const card = setup({
+        position_mode: "assumed", position_entity: positionEntity, contents_entities: [entity(1), entity(2), entity(3)],
+      });
+      card.position("unavailable");
+      equal(card.button("cw").disabled, true);
+      equal(card.button("fed").disabled, true);
+      card.position(1);
+      const callService = card.hass.callService;
+      card.hass.callService = async (...args) => {
+        await callService(...args);
+        throw new Error("offline");
+      };
+      card.update();
+      card.button("cw").click();
+      await flush();
+      equal(card.calls.length, 1);
+      equal(card.exposed(), ["Compartment 1"]);
+      card.hass.callService = async (...args) => {
+        await callService(...args);
+        if (args[0] === "input_number") throw new Error("write failed");
+      };
+      card.update();
+      card.button("cw").click();
+      await new Promise(requestAnimationFrame);
+      equal(card.calls.at(-1), ["input_number", "set_value", { value: 3 }, { entity_id: positionEntity }]);
+      equal(card.exposed(), []);
+      equal(card.button("cw").disabled, true);
+      equal(card.button("fed").disabled, true);
+      card.hass.callService = callService;
+      card.update();
+      card.slots()[2].click();
+      card.button("set-position").click();
+      card.position(3);
+      await new Promise(requestAnimationFrame);
+      equal(card.exposed(), ["Compartment 3"]);
+      equal(card.button("cw").disabled, false);
+      equal(card.calls.slice(3), [["input_number", "set_value", { value: 3 }, { entity_id: positionEntity }]]);
+      equal(card.contents(), ["Food 1", "Food 2", "Food 3"]);
+    });
     await test("three helpers define a three-compartment tray; explicit actions preserve target and data", async () => {
       const card = setup({
         contents_entities: [entity(1), entity(2), entity(3)], title: "Kitchen feeder",
@@ -484,7 +549,7 @@
         editor.setConfig(latest); // Mimic the host reflecting the event back to the editor.
       });
       const labelControl = (name) => [...root.querySelectorAll("label")]
-        .find((label) => label.textContent.trim() === name).querySelector("input");
+        .find((label) => [...label.childNodes].some((node) => node.nodeValue === name)).querySelector("input, select");
       const update = (input, value) => {
         input.value = value;
         input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -498,7 +563,7 @@
       update(labelControl("Exposed position entity"), "sensor.feeder_position");
       update(labelControl("Counterclockwise action"), "input_button.feeder_ccw");
       update(labelControl("Position correction script (optional)"), "script.correct_feed");
-      const view = root.querySelectorAll("select")[1];
+      const view = labelControl("View");
       equal(view.value, "auto");
       equal([...view.options].map(({ value }) => value), ["auto", "tray", "list"]);
       update(view, "list");
@@ -526,6 +591,15 @@
       card.setConfig(latest);
       equal(card.shadowRoot.getElementById("compartments").className, "list");
       equal(card.shadowRoot.querySelectorAll(".compartment").length, 2);
+      const tracking = labelControl("Position tracking");
+      equal(tracking.value, "reported");
+      update(tracking, "assumed");
+      equal(latest.position_mode, "assumed");
+      equal(root.getElementById("error").textContent.includes("input_number"), true);
+      update(labelControl("Exposed position entity"), "input_number.feeder_position");
+      update(labelControl("Position correction script (optional)"), "");
+      equal(root.getElementById("error").textContent, "");
+      card.setConfig(latest);
     });
     await test("bad inputs never call HA and failed writes keep the editor open for retry", async () => {
       const card = setup();

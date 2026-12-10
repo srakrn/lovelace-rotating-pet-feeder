@@ -6,6 +6,7 @@
   const EMPTY = "Empty";
   const ROTATION_CONFIRMATION_TIMEOUT = 10000;
   const VIEW_OPTIONS = [["auto", "Automatic"], ["tray", "Tray"], ["list", "List"]];
+  const POSITION_MODES = [["reported", "Feeder reports position"], ["assumed", "Assume rotation succeeds"]];
   const CONTENT_ICONS = { filled: "●", empty: "○", unknown: "?" };
   const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
   const isEntityId = (value) => typeof value === "string" && ENTITY_ID.test(value);
@@ -50,6 +51,14 @@
     if (!isEntityId(config.position_entity)) {
       throw new Error("position_entity must be an entity ID.");
     }
+    const positionMode = config.position_mode === undefined ? "reported" : config.position_mode;
+    if (!POSITION_MODES.some(([value]) => value === positionMode)) {
+      throw new Error("position_mode must be reported or assumed.");
+    }
+    const assumed = positionMode === "assumed";
+    if (assumed && (!config.position_entity.startsWith("input_number.") || config.set_position_action !== undefined)) {
+      throw new Error("Assumed position requires an input_number position_entity and no set_position_action.");
+    }
     const contents = config.contents_entities;
     if (!Array.isArray(contents) || contents.length === 0 ||
         [...contents].some((entity) => !isEntityId(entity) || !entity.startsWith("input_text.")) ||
@@ -68,6 +77,7 @@
       contents: [...contents],
       position: config.position_entity,
       setPosition: positionAction(config),
+      assumed,
       numbering,
       view,
       cw: rotationAction(config.cw_action, "cw_action"),
@@ -172,7 +182,7 @@
             <button type="button" id="cancel">Cancel</button>
           </div>
         </form>
-        <div id="position-correction" role="group" aria-label="Correct reported position" hidden>
+        <div id="position-correction" role="group" aria-label="Correct feeder position" hidden>
           <p class="help" id="correction-help">Choose this only if the selected compartment is already physically exposed. This does not rotate the tray or save contents edits.</p>
           <button type="button" id="set-position" aria-describedby="correction-help" hidden>Set as exposed</button>
         </div>
@@ -192,6 +202,7 @@
     #anchor = null;
     #displayed = null;
     #preview = null;
+    #trackingLost = false;
     #animations = [];
     #animationOffset = 0;
     #motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -243,7 +254,7 @@
       this.#resize.disconnect();
       this.#motion.removeEventListener("change", this.#motionChanged);
       this.#stopAnimation();
-      if (this.#preview) {
+      if (this.#preview && !this.#config.assumed) {
         this.#clearPreview();
         this.#render();
       }
@@ -263,7 +274,9 @@
     }
 
     setConfig(config) {
-      this.#config = normalizeConfig(config);
+      const next = normalizeConfig(config);
+      if (this.#config?.position !== next.position || !next.assumed) this.#trackingLost = false;
+      this.#config = next;
       this.#editing = null;
       this.#anchor = null;
       this.#displayed = null;
@@ -311,7 +324,15 @@
 
     set hass(hass) {
       this.#hass = hass;
-      if (this.#preview && this.#position() !== this.#preview.from) this.#clearPreview();
+      const preview = this.#preview;
+      if (preview) {
+        if (this.#config.assumed) {
+          if (preview.saved && this.#storedPosition() === preview.to) {
+            this.#trackingLost = false;
+            this.#clearPreview();
+          }
+        } else if (this.#position() !== preview.from) this.#clearPreview();
+      }
       this.#render();
     }
 
@@ -335,8 +356,12 @@
       return this.#hass?.states?.[id];
     }
 
-    #position() {
+    #storedPosition() {
       return this.#config ? exposedPosition(this.#entity(this.#config.position)?.state, this.#config.contents.length) : null;
+    }
+
+    #position() {
+      return this.#trackingLost ? null : this.#storedPosition();
     }
 
     #nextPosition(from, direction) {
@@ -416,6 +441,7 @@
     #render() {
       if (!this.#config) return;
       const ui = this.#ui;
+      const assumed = this.#config.assumed;
       const preview = this.#preview;
       const position = preview ? null : this.#position();
       const displayed = preview?.to ?? position;
@@ -425,8 +451,11 @@
         this.#animatePosition(this.#displayed, displayed, preview?.offset);
         this.#displayed = displayed;
       }
-      setText(ui.position, preview ? "Waiting for Home Assistant to confirm the exposed compartment…"
-        : position === null ? "Feeder position unavailable" : "");
+      const positionStatus = assumed
+        ? (position === null ? "Assumed position unavailable. Use Set as exposed to align the tray." : "Position is assumed from rotation commands.")
+        : (position === null ? "Feeder position unavailable" : "");
+      const waiting = assumed ? "Updating the assumed position…" : "Waiting for Home Assistant to confirm the exposed compartment…";
+      setText(ui.position, preview ? waiting : positionStatus);
       this.#compartments.forEach(({ button, contents, icon, exposed }, index) => {
         const id = index + 1;
         const state = this.#helper(id)?.state;
@@ -437,16 +466,19 @@
         setText(icon, CONTENT_ICONS[kind]);
         exposed.hidden = !current;
         setText(contents, food);
+        setText(exposed, assumed ? "Assumed exposed" : "Exposed");
         button.title = food;
+        const exposure = assumed ? " (assumed exposed)" : " (currently exposed)";
         button.setAttribute("aria-label",
-          `Edit compartment ${id}: ${kind === "filled" ? "Filled — " : ""}${food}${current ? " (currently exposed)" : ""}`);
+          `Edit compartment ${id}: ${kind === "filled" ? "Filled — " : ""}${food}${current ? exposure : ""}`);
         button.setAttribute("aria-current", String(current));
         button.setAttribute("aria-expanded", String(id === this.#editing));
         button.disabled = this.#pending;
       });
       this.#updateRotationLabels(position);
-      ui.cw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.cw);
-      ui.ccw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.ccw);
+      const rotationBlocked = this.#pending || Boolean(preview) || (assumed && position === null);
+      ui.cw.disabled = rotationBlocked || !this.#canCallAction(this.#config.cw);
+      ui.ccw.disabled = rotationBlocked || !this.#canCallAction(this.#config.ccw);
       ui.fed.disabled = this.#pending || position === null || !this.#canWrite(position);
       ui.editor.hidden = this.#editing === null;
       if (this.#editing !== null) {
@@ -504,9 +536,11 @@
     }
 
     async #rotate(direction) {
-      const { domain, service, data, target } = this.#config[direction];
-      if (this.#pending || this.#preview || !this.#canCallAction(this.#config[direction])) return;
+      const config = this.#config;
+      const { domain, service, data, target } = config[direction];
+      if (this.#pending || this.#preview || !this.#canCallAction(config[direction])) return;
       const from = this.#position();
+      if (config.assumed && from === null) return;
       const count = this.#compartments.length;
       let preview;
       if (from !== null && count > 1) {
@@ -515,12 +549,14 @@
           from,
           to: this.#nextPosition(from, direction),
           offset: -turn * 360 / count,
-          timer: setTimeout(() => {
+        };
+        if (!config.assumed) {
+          preview.timer = setTimeout(() => {
             this.#clearPreview();
             setText(this.#ui.message, "Home Assistant did not confirm the rotation. Check the feeder position.");
             this.#render();
-          }, ROTATION_CONFIRMATION_TIMEOUT),
-        };
+          }, ROTATION_CONFIRMATION_TIMEOUT);
+        }
       }
       const accepted = await this.#run(() => this.#hass.callService(domain, service, data ?? {}, target),
         `Could not rotate ${direction === "cw" ? "clockwise" : "counterclockwise"}`);
@@ -528,11 +564,40 @@
         this.#clearPreview();
         this.#render();
       }
+      if (accepted && config.assumed && preview) await this.#saveAssumedPosition(config, preview);
+    }
+
+    async #saveAssumedPosition(config, preview) {
+      const current = () => this.#preview === preview;
+      const saved = await this.#run(() => {
+        if (current()) this.#trackingLost = true;
+        return this.#hass.callService("input_number", "set_value", { value: preview.to }, config.setPosition.target);
+      }, "Could not save the assumed position");
+      if (!current()) return;
+      if (!saved) {
+        this.#clearPreview();
+      } else if (this.#storedPosition() === preview.to) {
+        this.#trackingLost = false;
+        this.#clearPreview();
+      } else {
+        preview.saved = true;
+        preview.timer = setTimeout(() => {
+          this.#clearPreview();
+          setText(this.#ui.message, "Home Assistant did not report the saved position.");
+          this.#render();
+        }, ROTATION_CONFIRMATION_TIMEOUT);
+      }
+      this.#render();
     }
 
     #setPosition(id) {
       const action = this.#config.setPosition;
       if (this.#pending || this.#preview || id === this.#position() || !action || !this.#canCallAction(action)) return;
+      if (this.#config.assumed) {
+        const preview = this.#preview = { to: id };
+        void this.#saveAssumedPosition(this.#config, preview);
+        return;
+      }
       const { domain, service, target } = action;
       const data = domain === "input_number" ? { value: id } : { position: id };
       void this.#run(() => this.#hass.callService(domain, service, data, target),
@@ -703,6 +768,7 @@
       };
       this.#root.getElementById("fields").replaceChildren(
         text("title", "Card title (optional)", null, true),
+        select("position_mode", "Position tracking", POSITION_MODES),
         text("position_entity", "Exposed position entity", "position"),
         action("cw_action", "Clockwise action"),
         action("ccw_action", "Counterclockwise action"),
