@@ -311,7 +311,6 @@
       equal(tray.className, "list");
       equal(card.button("opening").hidden, true);
       equal(card.button("viewport").scrollWidth, card.button("viewport").clientWidth);
-      equal(card.button("switch-view").textContent, "Tray view");
       equal(card.slots()[0].querySelector(".exposed").hidden, false);
       card.state(entity(2), long);
       const food = card.slots()[1].querySelector(".food");
@@ -319,12 +318,6 @@
       equal(food.clientHeight, food.scrollHeight);
       card.slots()[1].click();
       card.button("contents").value = "Refill";
-      card.button("switch-view").click();
-      equal(tray.className, "tray");
-      equal(card.button("opening").hidden, false);
-      card.button("switch-view").click();
-      equal(tray.className, "list");
-      equal(card.button("contents").value, "Refill");
       card.button("save").click();
       await flush();
       equal(card.calls, [setValue(2, "Refill")]);
@@ -332,7 +325,6 @@
       const large = setup({ contents_entities: Array.from({ length: 12 }, (_, i) => entity(i + 1)) }, "460px");
       equal(large.button("compartments").className, "list");
       equal(large.slots().length, 12);
-      equal(setup({ view: "list" }, "800px").button("compartments").className, "list");
       const wide = setup({}, "800px");
       equal(wide.button("compartments").className, "tray");
       await new Promise((resolve) => {
@@ -345,30 +337,52 @@
       });
       equal(wide.button("compartments").className, "list");
     });
-    await test("list rotation labels show destinations, respect numbering and wrap at both ends", async () => {
-      for (const direction of ["cw", "ccw"]) {
-        const card = setup({ view: "list", numbering_direction: direction });
-        const labels = () => ["cw", "ccw"].map((id) => card.button(id).textContent);
-        card.position(5);
-        equal(card.button("position").textContent, "");
-        equal(card.exposed(), ["Compartment 5"]);
-        equal(labels(), direction === "cw" ? ["CW → 4", "CCW → 6"] : ["CW → 6", "CCW → 4"]);
-        equal(card.button("cw").getAttribute("aria-label"),
-          `CW (clockwise) to compartment ${direction === "cw" ? 4 : 6}`);
-        card.position(1);
-        equal(labels(), direction === "cw" ? ["CW → 6", "CCW → 2"] : ["CW → 2", "CCW → 6"]);
-        card.position(6);
-        equal(labels(), direction === "cw" ? ["CW → 5", "CCW → 1"] : ["CW → 1", "CCW → 5"]);
-        card.button("cw").click();
-        equal(labels(), ["CW", "CCW"]);
-        card.position("unavailable");
-        equal(labels(), ["CW", "CCW"]);
-        await flush();
-        card.position(5);
-        card.button("switch-view").click();
-        equal(labels(), ["CW", "CCW"]);
+    await test("configured tray and list views override automatic sizing without a dashboard switch", () => {
+      const tray = setup({ view: "tray" }, "270px");
+      equal(tray.button("compartments").className, "tray");
+      equal(tray.button("opening").hidden, false);
+      const list = setup({ view: "list" }, "800px");
+      equal(list.button("compartments").className, "list");
+      equal(list.button("opening").hidden, true);
+      for (const card of [tray, list]) equal(card.button("switch-view"), null);
+    });
+    await test("Mark as fed sits at the right edge on the same row as both rotation buttons", () => {
+      for (const width of ["800px", "270px"]) {
+        const card = setup({}, width);
+        const rect = (id) => card.button(id).getBoundingClientRect();
+        const fed = rect("fed");
+        equal(fed.top, rect("cw").top);
+        equal(fed.top, rect("ccw").top);
+        equal(fed.left >= rect("ccw").right, true);
+        equal(fed.right, rect("viewport").right);
       }
     });
+    for (const view of ["tray", "list"]) {
+      await test(`${view} rotation labels show destinations, respect numbering and wrap at both ends`, async () => {
+        for (const direction of ["cw", "ccw"]) {
+          const card = setup({ view, numbering_direction: direction });
+          const labels = () => ["cw", "ccw"].map((id) => card.button(id).textContent);
+          card.position(5);
+          equal(card.button("position").textContent, "");
+          equal(card.exposed(), ["Compartment 5"]);
+          const destinations = direction === "cw" ? [4, 6] : [6, 4];
+          equal(labels(), [`CW → ${destinations[0]}`, `CCW → ${destinations[1]}`]);
+          equal(card.button("cw").getAttribute("aria-label"), `CW (clockwise) to compartment ${destinations[0]}`);
+          equal(card.button("ccw").getAttribute("aria-label"), `CCW (counterclockwise) to compartment ${destinations[1]}`);
+          card.position(1);
+          equal(labels(), direction === "cw" ? ["CW → 6", "CCW → 2"] : ["CW → 2", "CCW → 6"]);
+          card.position(6);
+          equal(labels(), direction === "cw" ? ["CW → 5", "CCW → 1"] : ["CW → 1", "CCW → 5"]);
+          card.button("cw").click();
+          equal(labels(), ["CW", "CCW"]);
+          card.position("unavailable");
+          equal(labels(), ["CW", "CCW"]);
+          await flush();
+          card.position(5);
+          equal(labels(), [`CW → ${destinations[0]}`, `CCW → ${destinations[1]}`]);
+        }
+      });
+    }
     await test("contents icons and labels distinguish filled, empty, and unknown without totals", () => {
       const card = setup();
       equal(card.button("summary"), null);
@@ -433,10 +447,11 @@
         preference.dispatchEvent(new Event("change"));
         equal(tray.getAnimations().length, 0);
         preference.matches = false;
-        card.button("switch-view").click();
-        card.position(4);
-        equal(tray.getAnimations().length, 0);
-        equal(card.exposed(), ["Compartment 4"]);
+        const list = setup({ view: "list" });
+        list.position(4);
+        equal(list.button("compartments").getAnimations().length, 0);
+        equal(list.exposed(), ["Compartment 4"]);
+        list.card.remove();
         card.card.remove();
       } finally {
         window.matchMedia = matchMedia;
@@ -483,7 +498,10 @@
       update(labelControl("Exposed position entity"), "sensor.feeder_position");
       update(labelControl("Counterclockwise action"), "input_button.feeder_ccw");
       update(labelControl("Position correction script (optional)"), "script.correct_feed");
-      update(root.querySelectorAll("select")[1], "list");
+      const view = root.querySelectorAll("select")[1];
+      equal(view.value, "auto");
+      equal([...view.options].map(({ value }) => value), ["auto", "tray", "list"]);
+      update(view, "list");
       equal(latest.position_entity, "sensor.feeder_position");
       equal(latest.ccw_action, "input_button.feeder_ccw");
       equal(latest.set_position_action, "script.correct_feed");

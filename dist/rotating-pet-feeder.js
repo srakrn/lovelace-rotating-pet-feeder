@@ -91,10 +91,8 @@
       ha-card { display: block; padding: 16px; }
       h2 { font-size: 1.25rem; margin: 0 0 8px; }
       p { margin: 0 0 12px; }
-      .overview { display: flex; flex-wrap: wrap; gap: 8px 16px;
-        align-items: center; margin-bottom: 8px; }
-      .overview p { margin: 0; }
-      #switch-view { margin-inline-start: auto; }
+      #position { margin: 0; }
+      #position:not(:empty) { margin-top: 8px; }
       #viewport { overflow-x: auto; margin-bottom: 16px; }
       #layout { margin: 0 auto; }
       #layout:not([data-list]) { width: clamp(var(--min-diameter), 100%, 26rem); }
@@ -135,7 +133,9 @@
         align-items: center; gap: 2px 10px; padding: 8px 12px; text-align: start; }
       .list .exposed { grid-column: 2; font-weight: bold; }
       .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-      .control-groups { display: flex; flex-wrap: wrap; gap: 16px 24px; }
+      .control-groups { display: flex; align-items: stretch; gap: 8px; }
+      .control-groups .actions { flex-wrap: nowrap; }
+      #fed { margin-inline-start: auto; }
       .help { color: var(--secondary-text-color, currentColor); font-size: .875rem; margin: 6px 0 0; }
       #editor, #position-correction { margin-top: 16px; padding-top: 12px;
         border-top: 1px solid var(--divider-color, #888); }
@@ -148,10 +148,6 @@
     </style>
     <ha-card>
       <h2 id="title"></h2>
-      <div class="overview">
-        <p id="position" role="status"></p>
-        <button type="button" id="switch-view" aria-controls="viewport">List view</button>
-      </div>
       <div id="viewport">
         <div id="layout">
           <div id="tray-stage"><ol id="compartments" class="tray" role="list" aria-label="Compartments"></ol></div>
@@ -165,6 +161,7 @@
         </div>
         <button type="button" id="fed" disabled>Mark as fed</button>
       </div>
+      <p id="position" role="status"></p>
       <div id="editor" hidden>
         <form id="contents-form">
           <label for="contents"></label>
@@ -202,7 +199,6 @@
     #motionChanged = () => { if (this.#motion.matches) this.#stopAnimation(); };
     #resize = new ResizeObserver(() => this.#updateView());
     #minDiameter = 0;
-    #viewOverride = null;
     #pending = false;
     #ui;
 
@@ -213,10 +209,6 @@
       this.#ui = Object.fromEntries([...root.querySelectorAll("[id]")].map((node) => [node.id, node]));
       this.#ui.tray = this.#ui.compartments;
       this.#ui.label = root.querySelector("label");
-      this.#ui["switch-view"].onclick = () => {
-        this.#viewOverride = this.#ui.layout.hasAttribute("data-list") ? "tray" : "list";
-        this.#updateView();
-      };
       this.#ui.cw.onclick = () => this.#rotate("cw");
       this.#ui.ccw.onclick = () => this.#rotate("ccw");
       this.#ui["set-position"].onclick = () => {
@@ -277,7 +269,6 @@
       this.#anchor = null;
       this.#displayed = null;
       this.#clearPreview();
-      this.#viewOverride = null;
       this.#stopAnimation();
       setText(this.#ui.message, "");
       setText(this.#ui.title, String(this.#config.title));
@@ -332,15 +323,13 @@
     #updateView() {
       if (!this.#config) return;
       const ui = this.#ui;
-      const view = this.#viewOverride ?? this.#config.view;
-      const width = ui.viewport.clientWidth;
-      const list = view === "list" || (view === "auto" && width > 0 && width < this.#minDiameter);
+      const view = this.#config.view;
+      const width = view === "auto" ? ui.viewport.clientWidth : 0;
+      const list = view === "list" || (width > 0 && width < this.#minDiameter);
       if (list) this.#stopAnimation();
       ui.layout.toggleAttribute("data-list", list);
       ui.tray.className = list ? "list" : "tray";
       ui.opening.hidden = list;
-      setText(ui["switch-view"], list ? "Tray view" : "List view");
-      this.#updateRotationLabels();
     }
 
     #entity(id) {
@@ -358,9 +347,8 @@
       return (from - 1 - turn * numbering + count) % count + 1;
     }
 
-    #updateRotationLabels() {
+    #updateRotationLabels(position) {
       const ui = this.#ui;
-      const position = !this.#preview && ui.layout.hasAttribute("data-list") ? this.#position() : null;
       for (const [direction, label] of [["cw", "CW (clockwise)"], ["ccw", "CCW (counterclockwise)"]]) {
         const next = position === null ? null : this.#nextPosition(position, direction);
         setText(ui[`${direction}-next`], next === null ? "" : ` → ${next}`);
@@ -457,7 +445,7 @@
         button.setAttribute("aria-expanded", String(id === this.#editing));
         button.disabled = this.#pending;
       });
-      this.#updateRotationLabels();
+      this.#updateRotationLabels(position);
       ui.cw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.cw);
       ui.ccw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.ccw);
       ui.fed.disabled = this.#pending || position === null || !this.#canWrite(position);
@@ -721,7 +709,7 @@
         action("ccw_action", "Counterclockwise action"),
         text("set_position_action", "Position correction script (optional)", "script", true),
         select("numbering_direction", "Visual numbering direction", [["cw", "Clockwise"], ["ccw", "Counterclockwise"]]),
-        select("view", "Default view", VIEW_OPTIONS),
+        select("view", "View", VIEW_OPTIONS),
       );
     }
 
