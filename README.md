@@ -2,8 +2,6 @@
 
 A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards/) for a pet feeder with a rotating tray. Only one food **compartment** is accessible to the pet at a time. This card calls it the **exposed compartment**.
 
-> **Status:** v0.1 is implemented. A tagged HACS release is pending live installation verification.
-
 ## What the card does
 
 - **Show the circular tray.** A fixed marker shows the feeder opening at 6 o'clock. The tray moves immediately when you press **CW** or **CCW** from a known position. If your device requests reduced motion, the layout updates without animation. Numbers increase clockwise by default; set `numbering_direction: ccw` to reverse the visual order without changing the direction of the rotation controls.
@@ -68,11 +66,13 @@ The card uses Home Assistant as the source of truth, so multiple dashboards show
 
 ## Installation
 
-- **HACS:** Once the repository is hosted on GitHub, add it in [HACS](https://www.hacs.xyz/) under **Custom repositories** as a **Dashboard** repository and download **Rotating Pet Feeder**. For pre-release verification, download the default branch. If HACS doesn't register the dashboard resource automatically, add `/hacsfiles/lovelace-rotating-pet-feeder/rotating-pet-feeder.js` as a **JavaScript module** under **Settings → Dashboards → Resources**.
+- **HACS:** Add this GitHub repository in [HACS](https://www.hacs.xyz/) under **Custom repositories** as a **Dashboard** repository and download **Rotating Pet Feeder**. If HACS doesn't register the dashboard resource automatically, add `/hacsfiles/lovelace-rotating-pet-feeder/rotating-pet-feeder.js` as a **JavaScript module** under **Settings → Dashboards → Resources**.
 - **Manual:** Copy [`dist/rotating-pet-feeder.js`](dist/rotating-pet-feeder.js) to `config/www/rotating-pet-feeder.js` in Home Assistant. Add `/local/rotating-pet-feeder.js` as a **JavaScript module** resource. If `www` is new, restart Home Assistant first.
 
 ## Development and releases
 
 Use Node.js and Chrome or Chromium; there are no npm dependencies. Run `npm run build` to refresh the checked-in HACS bundle and `npm test` to check the bundle and run the browser tests with mocked Home Assistant states and actions. Set `CHROME_BIN` if the test runner cannot find the browser.
 
-Before tagging an installable release, verify the default-branch download through HACS in a real Home Assistant dashboard: confirm that the module loads, the visual editor saves and reloads its configuration, the tray and list render, each rotation button calls its configured action, the exposed indicator follows the reported position (including wraparound), and **Mark as fed** clears only the exposed helper. Then tag `main` with an annotated `v`-prefixed semantic version (first release: `v0.1.0`) and publish a GitHub release with `dist/rotating-pet-feeder.js` attached and release notes. Non-installable milestones are not HACS releases.
+Install [pre-commit](https://pre-commit.com/#install), then run `pre-commit install` from the repository root. Run `pre-commit run --all-files` to check the entire repository. GitHub Actions runs these checks and `npm test` on pushes and pull requests.
+
+Before tagging an installable release, verify the default-branch download through HACS in a real Home Assistant dashboard: confirm that the module loads, the visual editor saves and reloads its configuration, the tray and list render, each rotation button calls its configured action, the exposed indicator follows the reported position (including wraparound), and **Mark as fed** clears only the exposed helper. Then tag `main` with an annotated `v`-prefixed semantic version and publish a GitHub release with `dist/rotating-pet-feeder.js` attached and release notes. Non-installable milestones are not HACS releases.
