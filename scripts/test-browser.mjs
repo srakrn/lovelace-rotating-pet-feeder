@@ -1,6 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,7 +15,7 @@ if (!browser) throw new Error("Install Chrome/Chromium or set CHROME_BIN to the 
 const profile = mkdtempSync(join(tmpdir(), "feeder-browser-"));
 try {
   const result = spawnSync(browser, [
-    "--headless", "--disable-background-networking", "--no-first-run",
+    "--headless", "--disable-background-networking", "--no-first-run", "--allow-file-access-from-files",
     `--user-data-dir=${profile}`, "--dump-dom",
     new URL("../test/browser.html", import.meta.url).href,
   ], { encoding: "utf8", timeout: 30000 });

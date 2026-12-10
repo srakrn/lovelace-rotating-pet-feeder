@@ -1,26 +1,57 @@
 # Rotating Pet Feeder Card
 
-A planned custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards/) for a pet feeder with a rotating tray. The tray has six food **compartments** by default, with only one accessible to the pet at a time. This card calls it the **exposed compartment**.
+A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards/) for a pet feeder with a rotating tray. The tray has six food **compartments** by default, with only one accessible to the pet at a time. This card calls it the **exposed compartment**.
 
-> **Status:** Design only. There is no installable HACS release yet.
+> **Status:** v0.1 is implemented. A tagged HACS release is pending live installation verification.
 
-## What the card should do
+## What the card does
 
 - **Show the tray.** Display each numbered compartment and its recorded contents, and highlight the exposed compartment. The compartment count is configurable.
 - **Record what's inside.** Select any compartment to edit its contents (for example, “30 g dry food”) or mark it **Empty**. Editing a compartment does not rotate the tray.
 - **Rotate in either direction.** Provide **Clockwise (CW)** and **Counterclockwise (CCW)** controls. Each activates a separately configured Home Assistant action to move the tray one compartment. The exposed highlight follows the feeder position reported by Home Assistant, not the last button pressed.
 - **Mark as fed.** The **Fed** button marks only the currently exposed compartment as **Empty**. It records that the food is gone; it does not move the tray or dispense food.
 
-## Home Assistant setup (planned)
+## Home Assistant setup
 
-The card will use Home Assistant as the source of truth for the exposed position and the recorded contents, so dashboards stay in sync. The feeder integration or automations must provide the current position and the two rotation actions. Each direction can be wired to a `button` or `input_button` entity (with an automation behind it if needed).
+1. Find the entity that reports the feeder's current position. It must report compartment numbers starting at `1`, up to the configured count. If your integration uses zero-based positions or an attribute, expose a template sensor that reports the corresponding one-based state. Preserve unavailable readings rather than mapping them to a compartment.
+2. Configure two actions that each move the feeder one compartment. They can be `button` or `input_button` entities, with automations behind them if needed. The feeder or its automations handle the physical wraparound and report the resulting position. The card never guesses where a successful press moved the tray.
+3. In **Settings → Devices & services → Helpers**, create one **Text** helper (`input_text`) per compartment with a minimum length of 0 and enough room for your food descriptions (at least 5 characters for `Empty`). Leave `initial` unset if defining helpers in YAML so Home Assistant can restore the recorded contents on restart. The helpers are listed in compartment order; keep that order fixed when the tray moves.
+4. After installing the card below, add a **Manual** card to the dashboard and paste this YAML, replacing the example entity IDs:
 
-If the position is unknown or unavailable, the card should still display recorded contents, but it should not allow **Fed** to clear a compartment.
+```yaml
+type: custom:rotating-pet-feeder
+title: Kitchen feeder                 # optional
+compartment_count: 6                  # optional; defaults to 6
+position_entity: sensor.feeder_position
+cw_action: button.feeder_clockwise
+ccw_action: input_button.feeder_counterclockwise
+contents_entities:
+  - input_text.feeder_compartment_1
+  - input_text.feeder_compartment_2
+  - input_text.feeder_compartment_3
+  - input_text.feeder_compartment_4
+  - input_text.feeder_compartment_5
+  - input_text.feeder_compartment_6
+```
 
-## Installation via HACS (planned)
+For a different tray size, set `compartment_count` and supply exactly that many distinct text helpers. Either rotation action can also be an explicit Home Assistant action with optional `target` and `data`, for example:
 
-Once the first installable release is published, add this GitHub repository to [HACS](https://www.hacs.xyz/) as a custom repository of type **Dashboard**, then download the card. Follow the release's setup instructions to add the card to your dashboard and connect it to your feeder entities.
+```yaml
+cw_action:
+  action: script.turn_on
+  target:
+    entity_id: script.feeder_clockwise
+```
+
+The card uses Home Assistant as the source of truth, so multiple dashboards show the same saved contents. **Mark Empty** and **Fed** both store the literal `Empty`; a missing, blank, `unknown`, or `unavailable` helper state is shown as **Contents unknown**. When the reported position is missing, invalid, or out of range, **Fed** is disabled. You can still view the contents and use any available rotation controls. If a movement is still in progress, wait for the exposed compartment to update before pressing **Fed**.
+
+## Installation
+
+- **HACS:** Once the repository is hosted on GitHub, add it in [HACS](https://www.hacs.xyz/) under **Custom repositories** as a **Dashboard** repository and download **Rotating Pet Feeder**. For pre-release verification, download the default branch. If HACS doesn't register the dashboard resource automatically, add `/hacsfiles/lovelace-rotating-pet-feeder/rotating-pet-feeder.js` as a **JavaScript module** under **Settings → Dashboards → Resources**.
+- **Manual:** Copy [`dist/rotating-pet-feeder.js`](dist/rotating-pet-feeder.js) to `config/www/rotating-pet-feeder.js` in Home Assistant. Add `/local/rotating-pet-feeder.js` as a **JavaScript module** resource. If `www` is new, restart Home Assistant first.
 
 ## Development and releases
 
-Development happens on `main` in small, frequent commits. Installable versions will be published as GitHub releases from version tags on `main`. Documentation-only tags are milestones, not HACS downloads.
+Use Node.js and Chrome or Chromium; there are no npm dependencies. Run `npm run build` to refresh the checked-in HACS bundle and `npm test` to check the bundle and run the browser tests with mocked Home Assistant states and actions. Set `CHROME_BIN` if the test runner cannot find the browser.
+
+Before tagging an installable release, verify the default-branch download through HACS in a real Home Assistant dashboard: confirm that the module loads, the tray renders, each rotation button calls its configured action, the exposed indicator follows the reported position (including wraparound), and **Fed** clears only the exposed helper. Then tag `main` with an annotated `v`-prefixed semantic version (first release: `v0.1.0`) and publish a GitHub release with `dist/rotating-pet-feeder.js` attached and release notes. Non-installable milestones are not HACS releases.

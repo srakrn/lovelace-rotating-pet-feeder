@@ -6,6 +6,6 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check:dist": "node scripts/build.mjs --check",
-    "test": "node scripts/test-browser.mjs"
+    "test": "node scripts/build.mjs --check && node scripts/test-browser.mjs"
   }
 }

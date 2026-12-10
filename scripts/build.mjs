@@ -9,6 +9,10 @@ if (process.argv.includes("--check")) {
   if ((await readFile(bundle, "utf8")) !== output) {
     throw new Error("The HACS bundle is out of date. Run npm run build.");
   }
+  const manifest = JSON.parse(await readFile(new URL("../hacs.json", import.meta.url), "utf8"));
+  if (!manifest.name || manifest.filename !== bundle.pathname.split("/").at(-1)) {
+    throw new Error("The HACS manifest must name the browser bundle.");
+  }
   console.log("HACS bundle matches source.");
 } else {
   await mkdir(dist, { recursive: true });

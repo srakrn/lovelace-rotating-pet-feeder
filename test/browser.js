@@ -100,6 +100,28 @@
         ["script", "feeder_ccw", {}, undefined],
       ]);
     });
+    await test("pending and failed rotation calls never predict movement or clear contents", async () => {
+      const card = setup();
+      const contents = card.contents();
+      let reject;
+      card.hass.callService = (...args) => {
+        card.calls.push(args);
+        return new Promise((_, fail) => { reject = fail; });
+      };
+      card.update();
+      card.button("cw").click();
+      equal(card.button("cw").disabled, true);
+      equal(card.button("fed").disabled, true);
+      card.button("ccw").click();
+      card.button("fed").click();
+      reject(new Error("offline"));
+      await flush();
+      equal(card.calls, [["button", "press", {}, { entity_id: "button.feeder_cw" }]]);
+      equal(card.button("cw").disabled, false);
+      equal(card.button("message").textContent, "Could not rotate clockwise: offline");
+      equal(card.exposed(), ["Compartment 1"]);
+      equal(card.contents(), contents);
+    });
     await test("editing a non-exposed compartment survives HA updates and persists only that helper", async () => {
       const card = setup();
       card.slots()[2].click();
