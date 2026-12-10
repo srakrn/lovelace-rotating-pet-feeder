@@ -149,20 +149,24 @@
       equal(card.button("message").textContent, "Could not mark compartment 1 exposed: offline");
       equal(card.exposed(), ["Compartment 5"]);
     });
-    await test("CW and CCW call separate button domains; reported positions wrap without moving contents", async () => {
+    await test("CW and CCW preview wraparound, call separate actions, and preserve contents", async () => {
       const card = setup();
       const contents = card.contents();
-      card.position(6);
       card.button("cw").click();
+      equal(card.exposed(), []);
+      equal(card.slots()[5].parentElement.style.getPropertyValue("--y"), "1.000000");
       await flush();
+      equal(card.exposed(), []);
+      equal(card.button("fed").disabled, true);
+      card.button("fed").click();
+      card.position("6.0");
       equal(card.exposed(), ["Compartment 6"]);
-      card.position("1.0");
-      equal(card.exposed(), ["Compartment 1"]);
       card.button("ccw").click();
+      equal(card.slots()[0].parentElement.style.getPropertyValue("--y"), "1.000000");
       await flush();
+      equal(card.exposed(), []);
+      card.position(1);
       equal(card.exposed(), ["Compartment 1"]);
-      card.position(6);
-      equal(card.exposed(), ["Compartment 6"]);
       equal(card.contents(), contents);
       equal(card.calls, [
         ["button", "press", {}, { entity_id: "button.feeder_cw" }],
@@ -190,7 +194,7 @@
         ["script", "feeder_ccw", {}, undefined],
       ]);
     });
-    await test("pending and failed rotation calls never predict movement or clear contents", async () => {
+    await test("failed rotations roll back the preview and never clear contents", async () => {
       const card = setup();
       const contents = card.contents();
       let reject;
@@ -200,6 +204,8 @@
       };
       card.update();
       card.button("cw").click();
+      equal(card.exposed(), []);
+      equal(card.slots()[5].parentElement.style.getPropertyValue("--y"), "1.000000");
       equal(card.button("cw").disabled, true);
       equal(card.button("fed").disabled, true);
       card.button("ccw").click();
@@ -210,7 +216,37 @@
       equal(card.button("cw").disabled, false);
       equal(card.button("message").textContent, "Could not rotate clockwise: offline");
       equal(card.exposed(), ["Compartment 1"]);
+      equal(card.slots()[0].parentElement.style.getPropertyValue("--y"), "1.000000");
       equal(card.contents(), contents);
+    });
+    await test("a different report or a timeout replaces the rotation preview", async () => {
+      const card = setup({ contents_entities: [entity(1), entity(2), entity(3)] });
+      card.button("cw").click();
+      equal(card.slots()[2].parentElement.style.getPropertyValue("--y"), "1.000000");
+      card.position(2);
+      await flush();
+      equal(card.exposed(), ["Compartment 2"]);
+      equal(card.slots()[1].parentElement.style.getPropertyValue("--y"), "1.000000");
+
+      let expire;
+      const setTimeout = window.setTimeout;
+      window.setTimeout = (callback, delay) => {
+        equal(delay, 10000);
+        expire = callback;
+      };
+      try {
+        card.button("cw").click();
+      } finally {
+        window.setTimeout = setTimeout;
+      }
+      await flush();
+      equal(card.exposed(), []);
+      expire();
+      equal(card.exposed(), ["Compartment 2"]);
+      equal(card.button("message").textContent.includes("did not confirm"), true);
+      equal(card.button("cw").disabled, false);
+      card.position(1);
+      equal(card.exposed(), ["Compartment 1"]);
     });
     await test("editing a non-exposed compartment survives HA updates and persists only that helper", async () => {
       const card = setup();
@@ -321,7 +357,7 @@
       equal(card.slots()[1].getAttribute("aria-label"), "Edit compartment 2: Contents unknown");
       equal(card.slots()[3].getAttribute("aria-label"), "Edit compartment 4: Filled — Food 4");
     });
-    await test("only confirmed positions animate; wraparound takes one step and the opening stays fixed", async () => {
+    await test("rotation starts immediately in the pressed direction and matching reports do not restart it", async () => {
       for (const direction of ["cw", "ccw"]) {
         const card = setup({ view: "tray", numbering_direction: direction });
         const tray = card.button("compartments");
@@ -329,21 +365,22 @@
         const openingTop = marker.getBoundingClientRect().top;
         equal(tray.getAnimations().length, 0);
         card.button("ccw").click();
-        await flush();
-        equal(tray.getAnimations().length, 0);
-        equal(card.exposed(), ["Compartment 1"]);
-        card.position(6);
-        equal(card.exposed(), ["Compartment 6"]);
         const animation = tray.getAnimations()[0];
-        const offset = direction === "cw" ? "-60deg" : "60deg";
-        equal(animation.effect.getKeyframes().map(({ rotate }) => rotate), [offset, "0deg"]);
+        equal(animation.effect.getKeyframes().map(({ rotate }) => rotate), ["60deg", "0deg"]);
+        equal(card.exposed(), []);
         equal(marker.getAnimations().length, 0);
         equal(marker.getBoundingClientRect().top, openingTop);
+        await flush();
         card.state(entity(4), "Refill");
+        equal(tray.getAnimations()[0] === animation, true);
+        equal(card.exposed(), []);
+        const next = direction === "cw" ? 2 : 6;
+        card.position(next);
+        equal(card.exposed(), [`Compartment ${next}`]);
         equal(tray.getAnimations()[0] === animation, true);
         card.finishMotion();
         card.position(1);
-        equal(tray.getAnimations()[0].effect.getKeyframes()[0].rotate, direction === "cw" ? "60deg" : "-60deg");
+        equal(tray.getAnimations()[0].effect.getKeyframes()[0].rotate, "-60deg");
         card.position("unknown");
         equal(tray.getAnimations().length, 0);
         equal(card.exposed(), []);
@@ -360,6 +397,9 @@
       try {
         const card = setup({ view: "tray" });
         const tray = card.button("compartments");
+        card.button("ccw").click();
+        equal(tray.getAnimations().length, 0);
+        equal(card.slots()[1].parentElement.style.getPropertyValue("--y"), "1.000000");
         card.position(2);
         equal(tray.getAnimations().length, 0);
         equal(card.exposed(), ["Compartment 2"]);

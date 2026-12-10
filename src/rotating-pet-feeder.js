@@ -4,6 +4,7 @@
   const TAG = "rotating-pet-feeder";
   const EDITOR_TAG = `${TAG}-editor`;
   const EMPTY = "Empty";
+  const ROTATION_CONFIRMATION_TIMEOUT = 10000;
   const VIEW_OPTIONS = [["auto", "Automatic"], ["tray", "Tray"], ["list", "List"]];
   const CONTENT_ICONS = { filled: "●", empty: "○", unknown: "?" };
   const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
@@ -201,7 +202,8 @@
     #compartments = [];
     #editing = null;
     #anchor = null;
-    #confirmed = null;
+    #displayed = null;
+    #preview = null;
     #animations = [];
     #animationOffset = 0;
     #motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -230,7 +232,7 @@
       };
       this.#ui.fed.onclick = () => {
         const position = this.#position();
-        if (position !== null) void this.#write(position, EMPTY);
+        if (!this.#preview && position !== null) void this.#write(position, EMPTY);
       };
       this.#ui["contents-form"].onsubmit = (event) => {
         event.preventDefault();
@@ -258,6 +260,10 @@
       this.#resize.disconnect();
       this.#motion.removeEventListener("change", this.#motionChanged);
       this.#stopAnimation();
+      if (this.#preview) {
+        this.#clearPreview();
+        this.#render();
+      }
     }
 
     static getConfigElement() {
@@ -277,7 +283,8 @@
       this.#config = normalizeConfig(config);
       this.#editing = null;
       this.#anchor = null;
-      this.#confirmed = null;
+      this.#displayed = null;
+      this.#clearPreview();
       this.#viewOverride = null;
       this.#stopAnimation();
       setText(this.#ui.message, "");
@@ -322,6 +329,7 @@
 
     set hass(hass) {
       this.#hass = hass;
+      if (this.#preview && this.#position() !== this.#preview.from) this.#clearPreview();
       this.#render();
     }
 
@@ -383,7 +391,12 @@
       this.#animations = [];
     }
 
-    #animatePosition(previous, position) {
+    #clearPreview() {
+      clearTimeout(this.#preview?.timer);
+      this.#preview = null;
+    }
+
+    #animatePosition(previous, position, previewOffset) {
       const progress = this.#animations[0]?.effect.getComputedTiming().progress;
       const remaining = progress == null ? 0 : this.#animationOffset * (1 - progress);
       this.#stopAnimation();
@@ -391,8 +404,8 @@
           this.#ui.layout.hasAttribute("data-list")) return;
       const direction = this.#config.numbering === "ccw" ? -1 : 1;
       const raw = (position - previous) * direction * 360 / this.#compartments.length + remaining;
-      // Animate from the previous visual angle to the new confirmed layout, including across wraparound.
-      const offset = ((raw % 360) + 540) % 360 - 180;
+      // A button press gives the direction explicitly, even on a two-compartment tray.
+      const offset = previewOffset == null ? ((raw % 360) + 540) % 360 - 180 : previewOffset + remaining;
       this.#animationOffset = offset;
       const animate = (node, angle) => node.animate(
         [{ rotate: `${angle}deg` }, { rotate: "0deg" }], { duration: 280 },
@@ -406,14 +419,17 @@
     #render() {
       if (!this.#config) return;
       const ui = this.#ui;
-      const position = this.#position();
-      // Without a confirmed position, leave the opening between compartments instead of pointing at #1.
-      this.#layout(position ?? 0.5);
-      if (position !== this.#confirmed) {
-        this.#animatePosition(this.#confirmed, position);
-        this.#confirmed = position;
+      const preview = this.#preview;
+      const position = preview ? null : this.#position();
+      const displayed = preview?.to ?? position;
+      // Without a reported position or a preview, leave the opening between compartments.
+      this.#layout(displayed ?? 0.5);
+      if (displayed !== this.#displayed) {
+        this.#animatePosition(this.#displayed, displayed, preview?.offset);
+        this.#displayed = displayed;
       }
-      setText(ui.position, position === null ? "Exposed compartment: unknown" : `Exposed compartment: ${position}`);
+      setText(ui.position, preview ? "Waiting for Home Assistant to confirm the exposed compartment…"
+        : position === null ? "Exposed compartment: unknown" : `Exposed compartment: ${position}`);
       const totals = { filled: 0, empty: 0, unknown: 0 };
       this.#compartments.forEach(({ button, contents, icon, exposed }, index) => {
         const id = index + 1;
@@ -434,8 +450,8 @@
         button.disabled = this.#pending;
       });
       setText(ui.summary, `${totals.filled} filled · ${totals.empty} empty · ${totals.unknown} unknown`);
-      ui.cw.disabled = this.#pending || !this.#canCallAction(this.#config.cw);
-      ui.ccw.disabled = this.#pending || !this.#canCallAction(this.#config.ccw);
+      ui.cw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.cw);
+      ui.ccw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.ccw);
       ui.fed.disabled = this.#pending || position === null || !this.#canWrite(position);
       ui.editor.hidden = this.#editing === null;
       if (this.#editing !== null) {
@@ -445,7 +461,7 @@
         const setButton = ui["set-position"];
         ui["position-correction"].hidden = !setter;
         setButton.hidden = !setter;
-        setButton.disabled = this.#pending || !canSetPosition || position === this.#editing;
+        setButton.disabled = this.#pending || Boolean(preview) || !canSetPosition || position === this.#editing;
         setButton.title = position === this.#editing ? "This compartment is already exposed."
           : !canSetPosition ? "Manual position control is unavailable." : "";
         ui.save.disabled = ui.empty.disabled = this.#pending || !writable;
@@ -492,16 +508,37 @@
       }
     }
 
-    #rotate(direction) {
+    async #rotate(direction) {
       const { domain, service, data, target } = this.#config[direction];
-      if (this.#pending || !this.#canCallAction(this.#config[direction])) return;
-      void this.#run(() => this.#hass.callService(domain, service, data ?? {}, target),
+      if (this.#pending || this.#preview || !this.#canCallAction(this.#config[direction])) return;
+      const from = this.#position();
+      const count = this.#compartments.length;
+      let preview;
+      if (from !== null && count > 1) {
+        const turn = direction === "cw" ? 1 : -1;
+        const numbering = this.#config.numbering === "cw" ? 1 : -1;
+        preview = this.#preview = {
+          from,
+          to: (from - 1 - turn * numbering + count) % count + 1,
+          offset: -turn * 360 / count,
+          timer: setTimeout(() => {
+            this.#clearPreview();
+            setText(this.#ui.message, "Home Assistant did not confirm the rotation. Check the feeder position.");
+            this.#render();
+          }, ROTATION_CONFIRMATION_TIMEOUT),
+        };
+      }
+      const accepted = await this.#run(() => this.#hass.callService(domain, service, data ?? {}, target),
         `Could not rotate ${direction === "cw" ? "clockwise" : "counterclockwise"}`);
+      if (!accepted && preview && this.#preview === preview) {
+        this.#clearPreview();
+        this.#render();
+      }
     }
 
     #setPosition(id) {
       const action = this.#config.setPosition;
-      if (this.#pending || id === this.#position() || !action || !this.#canCallAction(action)) return;
+      if (this.#pending || this.#preview || id === this.#position() || !action || !this.#canCallAction(action)) return;
       const { domain, service, target } = action;
       const data = domain === "input_number" ? { value: id } : { position: id };
       void this.#run(() => this.#hass.callService(domain, service, data, target),

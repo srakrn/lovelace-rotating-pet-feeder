@@ -6,17 +6,17 @@ A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards
 
 ## What the card does
 
-- **Show the circular tray.** A fixed marker shows the feeder opening at 6 o'clock. The tray animates to a new position only when Home Assistant confirms it, and skips the animation if your device requests reduced motion. Numbers increase clockwise by default; set `numbering_direction: ccw` to reverse the visual order without changing the rotation actions.
+- **Show the circular tray.** A fixed marker shows the feeder opening at 6 o'clock. The tray moves immediately when you press **CW** or **CCW** from a known position. If your device requests reduced motion, the layout updates without animation. Numbers increase clockwise by default; set `numbering_direction: ccw` to reverse the visual order without changing the direction of the rotation controls.
 - **Switch to a list.** **List view** shows full contents descriptions and labels the exposed compartment. The default **Automatic** mode uses the list when the tray cannot fit without scrolling. Set `view: tray` or `view: list` to choose a default; the card's view switch is temporary. Both views show counts and symbols for filled (●), empty (○), and unknown (?) compartments.
 - **Record what's inside.** Tap any compartment to open its contents textbox. Edit and save the text, or choose **Mark Empty**.
 - **Correct the reported position.** With a writable position configured, tap the compartment that is physically exposed and choose **Set as exposed** under **Correct reported position**, separate from the contents form. This records the position without rotating the feeder or saving any contents edits. The ring updates when Home Assistant reports the new position.
-- **Rotate in either direction.** Provide **Clockwise (CW)** and **Counterclockwise (CCW)** controls. Each activates a separately configured Home Assistant action to move the tray one compartment. The exposed highlight follows the feeder position reported by Home Assistant, not the last button pressed.
+- **Rotate in either direction.** **Clockwise (CW)** and **Counterclockwise (CCW)** each activate a separately configured Home Assistant action. The card previews a one-compartment turn and waits for Home Assistant to report the actual exposed compartment before highlighting it or allowing another press. If the action fails or no new position arrives within 10 seconds, the card returns to the reported position and shows a warning.
 - **Mark as fed.** Under **Feeding record**, **Mark as fed** marks only the currently exposed compartment as **Empty**. It records that the food is gone; it does not move the tray or dispense food.
 
 ## Home Assistant setup
 
 1. Find the entity that reports the feeder's current position. It must report compartment numbers starting at `1`, up to the configured count. If your integration uses zero-based positions or an attribute, expose a template sensor that reports the corresponding one-based state. Preserve unavailable readings rather than mapping them to a compartment.
-2. Configure two actions that each move the feeder one compartment. They can be `button` or `input_button` entities, with automations behind them if needed. The feeder or its automations handle the physical wraparound and report the resulting position. The card never guesses where a successful press moved the tray.
+2. Configure two actions that each move the feeder one compartment. They can be `button` or `input_button` entities, with automations behind them if needed. The feeder or its automations handle the physical wraparound and report the resulting position. A successful action call does not confirm movement.
 3. In **Settings → Devices & services → Helpers**, create one **Text** helper (`input_text`) per compartment with a minimum length of 0 and enough room for your food descriptions (at least 5 characters for `Empty`). Leave `initial` unset if defining helpers in YAML so Home Assistant can restore the recorded contents on restart. The helpers are listed in compartment order; keep that order fixed when the tray moves.
 4. After installing the card below, edit the dashboard, choose **Add card → Rotating Pet Feeder**, and use the visual editor to select your position entity, both rotation buttons, and one Text helper per numbered compartment. Replace the example entity IDs and add or remove rows to match your tray. Alternatively, add a **Manual** card and use the YAML below. Edit explicit actions with targets or data in the code editor; the visual editor preserves them.
 
@@ -56,7 +56,7 @@ cw_action:
     entity_id: script.feeder_clockwise
 ```
 
-The card uses Home Assistant as the source of truth, so multiple dashboards show the same saved contents. **Mark Empty** and **Mark as fed** both store the literal `Empty`; a missing, blank, `unknown`, or `unavailable` helper state is shown as **Contents unknown**. When the reported position is missing, invalid, or out of range, **Mark as fed** is disabled. You can still view the contents and use any available rotation controls. If movement is still in progress, wait for the exposed compartment to update before pressing **Mark as fed**.
+The card uses Home Assistant as the source of truth, so multiple dashboards show the same saved contents. **Mark Empty** and **Mark as fed** both store the literal `Empty`; a missing, blank, `unknown`, or `unavailable` helper state is shown as **Contents unknown**. **Mark as fed** is disabled while a rotation preview is awaiting confirmation or when the reported position is missing, invalid, or out of range. If a rotation times out, check the feeder position before marking it as fed.
 
 ## Installation
 
