@@ -6,24 +6,26 @@ A custom [Home Assistant Lovelace card](https://www.home-assistant.io/dashboards
 
 ## What the card does
 
-- **Show the circular tray.** Display one numbered compartment per contents helper. The confirmed exposed compartment is highlighted at 6 o'clock. Numbers increase clockwise by default; set `numbering_direction: ccw` to reverse the visual order without changing the rotation actions.
+- **Show the circular tray.** A fixed marker shows the feeder opening at 6 o'clock. The tray animates to a new position only when Home Assistant confirms it, and skips the animation if your device requests reduced motion. Numbers increase clockwise by default; set `numbering_direction: ccw` to reverse the visual order without changing the rotation actions.
+- **Switch to a list.** **List view** shows full contents descriptions and labels the exposed compartment. The default **Automatic** mode uses the list when the tray cannot fit without scrolling. Set `view: tray` or `view: list` to choose a default; the card's view switch is temporary. Both views show counts and symbols for filled (●), empty (○), and unknown (?) compartments.
 - **Record what's inside.** Tap any compartment to open its contents textbox. Edit and save the text, or choose **Mark Empty**.
-- **Set the exposed position.** With a writable position configured, tap the compartment that is physically exposed and choose **Set as exposed**. This records the position without rotating the feeder or saving any contents edits. The ring updates when Home Assistant reports the new position.
+- **Correct the reported position.** With a writable position configured, tap the compartment that is physically exposed and choose **Set as exposed** under **Correct reported position**, separate from the contents form. This records the position without rotating the feeder or saving any contents edits. The ring updates when Home Assistant reports the new position.
 - **Rotate in either direction.** Provide **Clockwise (CW)** and **Counterclockwise (CCW)** controls. Each activates a separately configured Home Assistant action to move the tray one compartment. The exposed highlight follows the feeder position reported by Home Assistant, not the last button pressed.
-- **Mark as fed.** The **Fed** button marks only the currently exposed compartment as **Empty**. It records that the food is gone; it does not move the tray or dispense food.
+- **Mark as fed.** Under **Feeding record**, **Mark as fed** marks only the currently exposed compartment as **Empty**. It records that the food is gone; it does not move the tray or dispense food.
 
 ## Home Assistant setup
 
 1. Find the entity that reports the feeder's current position. It must report compartment numbers starting at `1`, up to the configured count. If your integration uses zero-based positions or an attribute, expose a template sensor that reports the corresponding one-based state. Preserve unavailable readings rather than mapping them to a compartment.
 2. Configure two actions that each move the feeder one compartment. They can be `button` or `input_button` entities, with automations behind them if needed. The feeder or its automations handle the physical wraparound and report the resulting position. The card never guesses where a successful press moved the tray.
 3. In **Settings → Devices & services → Helpers**, create one **Text** helper (`input_text`) per compartment with a minimum length of 0 and enough room for your food descriptions (at least 5 characters for `Empty`). Leave `initial` unset if defining helpers in YAML so Home Assistant can restore the recorded contents on restart. The helpers are listed in compartment order; keep that order fixed when the tray moves.
-4. After installing the card below, add a **Manual** card to the dashboard and paste this YAML, replacing the example entity IDs:
+4. After installing the card below, edit the dashboard, choose **Add card → Rotating Pet Feeder**, and use the visual editor to select your position entity, both rotation buttons, and one Text helper per numbered compartment. Replace the example entity IDs and add or remove rows to match your tray. Alternatively, add a **Manual** card and use the YAML below. Edit explicit actions with targets or data in the code editor; the visual editor preserves them.
 
 ```yaml
 type: custom:rotating-pet-feeder
 title: Kitchen feeder                 # optional
 position_entity: input_number.feeder_position
 numbering_direction: cw              # optional: cw or ccw
+view: auto                           # optional: auto, tray or list
 cw_action: button.feeder_clockwise
 ccw_action: input_button.feeder_counterclockwise
 contents_entities:
@@ -54,7 +56,7 @@ cw_action:
     entity_id: script.feeder_clockwise
 ```
 
-The card uses Home Assistant as the source of truth, so multiple dashboards show the same saved contents. **Mark Empty** and **Fed** both store the literal `Empty`; a missing, blank, `unknown`, or `unavailable` helper state is shown as **Contents unknown**. When the reported position is missing, invalid, or out of range, **Fed** is disabled. You can still view the contents and use any available rotation controls. If a movement is still in progress, wait for the exposed compartment to update before pressing **Fed**.
+The card uses Home Assistant as the source of truth, so multiple dashboards show the same saved contents. **Mark Empty** and **Mark as fed** both store the literal `Empty`; a missing, blank, `unknown`, or `unavailable` helper state is shown as **Contents unknown**. When the reported position is missing, invalid, or out of range, **Mark as fed** is disabled. You can still view the contents and use any available rotation controls. If movement is still in progress, wait for the exposed compartment to update before pressing **Mark as fed**.
 
 ## Installation
 
@@ -65,4 +67,4 @@ The card uses Home Assistant as the source of truth, so multiple dashboards show
 
 Use Node.js and Chrome or Chromium; there are no npm dependencies. Run `npm run build` to refresh the checked-in HACS bundle and `npm test` to check the bundle and run the browser tests with mocked Home Assistant states and actions. Set `CHROME_BIN` if the test runner cannot find the browser.
 
-Before tagging an installable release, verify the default-branch download through HACS in a real Home Assistant dashboard: confirm that the module loads, the tray renders, each rotation button calls its configured action, the exposed indicator follows the reported position (including wraparound), and **Fed** clears only the exposed helper. Then tag `main` with an annotated `v`-prefixed semantic version (first release: `v0.1.0`) and publish a GitHub release with `dist/rotating-pet-feeder.js` attached and release notes. Non-installable milestones are not HACS releases.
+Before tagging an installable release, verify the default-branch download through HACS in a real Home Assistant dashboard: confirm that the module loads, the visual editor saves and reloads its configuration, the tray and list render, each rotation button calls its configured action, the exposed indicator follows the reported position (including wraparound), and **Mark as fed** clears only the exposed helper. Then tag `main` with an annotated `v`-prefixed semantic version (first release: `v0.1.0`) and publish a GitHub release with `dist/rotating-pet-feeder.js` attached and release notes. Non-installable milestones are not HACS releases.

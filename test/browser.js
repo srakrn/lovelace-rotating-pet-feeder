@@ -12,7 +12,7 @@
   const entity = (id) => `input_text.feeder_${id}`;
   const setValue = (id, value) => ["input_text", "set_value", { value }, { entity_id: entity(id) }];
   const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
-  const setup = (overrides = {}) => {
+  const setup = (overrides = {}, width) => {
     const config = {
       position_entity: "sensor.feeder_position",
       cw_action: "button.feeder_cw",
@@ -21,6 +21,7 @@
       ...overrides,
     };
     const card = document.createElement("rotating-pet-feeder");
+    if (width) card.style.width = width;
     card.setConfig(config);
     document.body.append(card);
     const states = {
@@ -46,8 +47,9 @@
       position: (value) => state(config.position_entity, value),
       button: (id) => root.getElementById(id),
       slots: () => [...root.querySelectorAll(".compartment")],
-      exposed: () => [...root.querySelectorAll('[aria-current="true"]')].map((node) => `Compartment ${node.firstChild.textContent}`),
-      contents: () => [...root.querySelectorAll(".compartment span:nth-child(2)")].map((node) => node.textContent),
+      exposed: () => [...root.querySelectorAll('[aria-current="true"]')].map((node) => `Compartment ${node.querySelector(".number > span").textContent}`),
+      contents: () => [...root.querySelectorAll(".compartment .food")].map((node) => node.textContent),
+      finishMotion: () => root.getElementById("compartments").getAnimations({ subtree: true }).forEach((motion) => motion.finish()),
     };
   };
 
@@ -57,20 +59,23 @@
       equal(window.customCards[0].type, "rotating-pet-feeder");
       equal(card.slots().length, 6);
       equal(card.exposed(), ["Compartment 1"]);
-      equal(card.slots()[0].innerText, "1\nFood 1");
+      equal(card.contents()[0], "Food 1");
       equal(getComputedStyle(card.slots()[0]).borderTopWidth, "4px");
       equal(getComputedStyle(card.slots()[1]).borderTopWidth, "2px");
     });
     await test("the exposed compartment is at 6 o'clock and CW/CCW numbering mirrors the ring", () => {
       for (const direction of ["cw", "ccw"]) {
-        const card = setup({ numbering_direction: direction });
-        card.card.style.width = "320px";
+        const card = setup({ numbering_direction: direction, view: "tray" }, "320px");
         card.position(6);
+        card.finishMotion();
         const boxes = card.slots().map((slot) => slot.getBoundingClientRect());
         const tray = card.root.querySelector(".tray").getBoundingClientRect();
         const x = (box) => (box.left + box.right) / 2;
         equal(Math.abs(tray.width - tray.height) < 1, true);
         equal(Math.abs(x(boxes[5]) - x(tray)) < 1, true);
+        const opening = card.button("opening").getBoundingClientRect();
+        equal(Math.abs(x(opening) - x(tray)) < 1, true);
+        equal(opening.top >= tray.bottom, true);
         equal(boxes[5].bottom === Math.max(...boxes.map((box) => box.bottom)), true);
         equal(direction === "cw" ? x(boxes[0]) < x(tray) : x(boxes[0]) > x(tray), true);
         equal(direction === "cw" ? x(boxes[4]) > x(tray) : x(boxes[4]) < x(tray), true);
@@ -80,8 +85,13 @@
           )), false);
         }
         card.position(1);
+        card.finishMotion();
         equal(card.slots()[0].getBoundingClientRect().bottom, boxes[5].bottom);
+        equal(card.button("opening").getBoundingClientRect().top, opening.top);
         equal(card.contents(), ["Food 1", "Food 2", "Food 3", "Food 4", "Food 5", "Food 6"]);
+        card.position("unknown");
+        const bottoms = card.slots().map((slot) => slot.getBoundingClientRect().bottom);
+        equal(bottoms.filter((bottom) => Math.abs(bottom - Math.max(...bottoms)) < 1).length, 2);
       }
     });
     await test("one tap opens the editor; Set as exposed updates only the HA position and preserves drafts", async () => {
@@ -91,6 +101,9 @@
       card.position("unknown");
       card.slots()[3].click();
       equal(card.button("editor").hidden, false);
+      equal(card.button("contents-form").contains(card.button("set-position")), false);
+      equal(card.button("position-correction").hidden, false);
+      equal(card.button("correction-help").textContent.includes("does not rotate"), true);
       equal(card.root.activeElement, card.button("contents"));
       equal(card.button("contents").value, "Food 4");
       equal(card.calls, []);
@@ -203,6 +216,7 @@
       const card = setup();
       card.slots()[2].click();
       equal(card.button("set-position").hidden, true);
+      equal(card.button("position-correction").hidden, true);
       const input = card.button("contents");
       equal(card.root.activeElement, input);
       equal(input.value, "Food 3");
@@ -224,6 +238,9 @@
     });
     await test("Fed clears only the confirmed compartment and waits for HA state", async () => {
       const card = setup();
+      equal(card.button("fed").textContent, "Mark as fed");
+      equal(card.button("fed").closest("section").contains(card.button("cw")), false);
+      equal(card.button("fed-help").textContent.includes("without rotating"), true);
       card.position(4);
       card.button("fed").click();
       await flush();
@@ -250,6 +267,184 @@
       }
       card.state(entity(1), undefined);
       equal(card.button("fed").disabled, true);
+    });
+    await test("narrow dashboards and large trays fall back to full-text list view with the same controls", async () => {
+      const card = setup({}, "270px");
+      const tray = card.button("compartments");
+      const long = "Food description with a very long item " + "x".repeat(70);
+      equal(tray.className, "list");
+      equal(card.button("opening").hidden, true);
+      equal(card.button("viewport").scrollWidth, card.button("viewport").clientWidth);
+      equal(card.button("switch-view").textContent, "Tray view");
+      equal(card.slots()[0].querySelector(".exposed").hidden, false);
+      card.state(entity(2), long);
+      const food = card.slots()[1].querySelector(".food");
+      equal(food.textContent, long);
+      equal(food.clientHeight, food.scrollHeight);
+      card.slots()[1].click();
+      card.button("contents").value = "Refill";
+      card.button("switch-view").click();
+      equal(tray.className, "tray");
+      equal(card.button("opening").hidden, false);
+      card.button("switch-view").click();
+      equal(tray.className, "list");
+      equal(card.button("contents").value, "Refill");
+      card.button("save").click();
+      await flush();
+      equal(card.calls, [setValue(2, "Refill")]);
+      equal(card.root.activeElement, card.slots()[1]);
+      const large = setup({ contents_entities: Array.from({ length: 12 }, (_, i) => entity(i + 1)) }, "460px");
+      equal(large.button("compartments").className, "list");
+      equal(large.slots().length, 12);
+      equal(setup({ view: "list" }, "800px").button("compartments").className, "list");
+      const wide = setup({}, "800px");
+      equal(wide.button("compartments").className, "tray");
+      await new Promise((resolve) => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(wide.button("viewport"));
+        wide.card.style.width = "270px";
+      });
+      equal(wide.button("compartments").className, "list");
+    });
+    await test("contents icons, labels and totals distinguish filled, empty, and unknown", () => {
+      const card = setup();
+      equal(card.button("summary").textContent, "6 filled · 0 empty · 0 unknown");
+      card.state(entity(1), "Empty");
+      card.state(entity(2), undefined);
+      card.state(entity(3), "   ");
+      equal(card.button("summary").textContent, "3 filled · 1 empty · 2 unknown");
+      equal(card.slots().map((slot) => slot.dataset.contents), ["empty", "unknown", "unknown", "filled", "filled", "filled"]);
+      equal(card.slots().slice(0, 4).map((slot) => slot.querySelector(".content-icon").textContent), ["○", "?", "?", "●"]);
+      equal(card.slots()[1].getAttribute("aria-label"), "Edit compartment 2: Contents unknown");
+      equal(card.slots()[3].getAttribute("aria-label"), "Edit compartment 4: Filled — Food 4");
+    });
+    await test("only confirmed positions animate; wraparound takes one step and the opening stays fixed", async () => {
+      for (const direction of ["cw", "ccw"]) {
+        const card = setup({ view: "tray", numbering_direction: direction });
+        const tray = card.button("compartments");
+        const marker = card.button("opening");
+        const openingTop = marker.getBoundingClientRect().top;
+        equal(tray.getAnimations().length, 0);
+        card.button("ccw").click();
+        await flush();
+        equal(tray.getAnimations().length, 0);
+        equal(card.exposed(), ["Compartment 1"]);
+        card.position(6);
+        equal(card.exposed(), ["Compartment 6"]);
+        const animation = tray.getAnimations()[0];
+        const offset = direction === "cw" ? "-60deg" : "60deg";
+        equal(animation.effect.getKeyframes().map(({ rotate }) => rotate), [offset, "0deg"]);
+        equal(marker.getAnimations().length, 0);
+        equal(marker.getBoundingClientRect().top, openingTop);
+        card.state(entity(4), "Refill");
+        equal(tray.getAnimations()[0] === animation, true);
+        card.finishMotion();
+        card.position(1);
+        equal(tray.getAnimations()[0].effect.getKeyframes()[0].rotate, direction === "cw" ? "60deg" : "-60deg");
+        card.position("unknown");
+        equal(tray.getAnimations().length, 0);
+        equal(card.exposed(), []);
+        card.position(2);
+        equal(tray.getAnimations().length, 0);
+        equal(card.exposed(), ["Compartment 2"]);
+      }
+    });
+    await test("reduced motion and list view skip rotation animations", () => {
+      const matchMedia = window.matchMedia;
+      const preference = new EventTarget();
+      preference.matches = true;
+      window.matchMedia = () => preference;
+      try {
+        const card = setup({ view: "tray" });
+        const tray = card.button("compartments");
+        card.position(2);
+        equal(tray.getAnimations().length, 0);
+        equal(card.exposed(), ["Compartment 2"]);
+        preference.matches = false;
+        card.position(3);
+        equal(tray.getAnimations().length, 1);
+        preference.matches = true;
+        preference.dispatchEvent(new Event("change"));
+        equal(tray.getAnimations().length, 0);
+        preference.matches = false;
+        card.button("switch-view").click();
+        card.position(4);
+        equal(tray.getAnimations().length, 0);
+        equal(card.exposed(), ["Compartment 4"]);
+        card.card.remove();
+      } finally {
+        window.matchMedia = matchMedia;
+      }
+    });
+    await test("the Lovelace editor picks entities, orders helpers and preserves advanced YAML actions", () => {
+      const Feeder = customElements.get("rotating-pet-feeder");
+      const stub = Feeder.getStubConfig();
+      equal(stub.contents_entities.length, 6);
+      equal(stub.type, undefined);
+      const type = "custom:rotating-pet-feeder";
+      const action = { action: "script.turn_on", target: { entity_id: "script.feeder" }, data: { variables: { steps: 1 } } };
+      const config = {
+        ...stub, type, cw_action: action, contents_entities: [entity(1), entity(2)],
+        visibility: [{ condition: "screen", media_query: "(min-width: 500px)" }],
+      };
+      const editor = Feeder.getConfigElement();
+      const host = document.createElement("div");
+      document.body.append(host);
+      host.attachShadow({ mode: "open" }).append(editor);
+      const { states } = setup().hass;
+      editor.setConfig(config);
+      editor.hass = { states: { ...states, "script.correct_feed": { state: "off" } } };
+      const root = editor.shadowRoot;
+      let latest;
+      let changes = 0;
+      host.addEventListener("config-changed", (event) => {
+        latest = event.detail.config;
+        changes++;
+        editor.setConfig(latest); // Mimic the host reflecting the event back to the editor.
+      });
+      const labelControl = (name) => [...root.querySelectorAll("label")]
+        .find((label) => label.textContent.trim() === name).querySelector("input");
+      const update = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const optionValues = (list) => [...root.getElementById(list).options].map(({ value }) => value);
+      equal(optionValues("button-entities"), ["button.feeder_cw", "input_button.feeder_ccw"]);
+      equal(labelControl("Counterclockwise action").list.id, "button-entities");
+      equal(optionValues("script-entities"), ["script.correct_feed"]);
+      equal(optionValues("text-entities"), Array.from({ length: 6 }, (_, i) => entity(i + 1)));
+      equal(root.getElementById("fields").textContent.includes("script.turn_on (edit this action"), true);
+      update(labelControl("Exposed position entity"), "sensor.feeder_position");
+      update(labelControl("Counterclockwise action"), "input_button.feeder_ccw");
+      update(labelControl("Position correction script (optional)"), "script.correct_feed");
+      update(root.querySelectorAll("select")[1], "list");
+      equal(latest.position_entity, "sensor.feeder_position");
+      equal(latest.ccw_action, "input_button.feeder_ccw");
+      equal(latest.set_position_action, "script.correct_feed");
+      equal(latest.view, "list");
+      root.querySelector('[aria-label="Move down compartment 1"]').click();
+      equal(latest.contents_entities, [entity(2), entity(1)]);
+      const input = root.getElementById("new-helper");
+      input.value = entity(3);
+      root.getElementById("add").click();
+      equal(latest.contents_entities, [entity(2), entity(1), entity(3)]);
+      equal(root.activeElement, labelControl("Compartment 3"));
+      root.querySelector('[aria-label="Remove compartment 2"]').click();
+      equal(latest.contents_entities, [entity(2), entity(3)]);
+      update(labelControl("Compartment 2"), entity(4));
+      equal(latest.contents_entities, [entity(2), entity(4)]);
+      equal(optionValues("position-entities").includes("sensor.feeder_position"), true);
+      equal(latest.cw_action, action);
+      equal(latest.visibility, config.visibility);
+      equal(latest.type, type);
+      equal(changes, 8);
+      const card = document.createElement("rotating-pet-feeder");
+      card.setConfig(latest);
+      equal(card.shadowRoot.getElementById("compartments").className, "list");
+      equal(card.shadowRoot.querySelectorAll(".compartment").length, 2);
     });
     await test("bad inputs never call HA and failed writes keep the editor open for retry", async () => {
       const card = setup();
@@ -279,6 +474,7 @@
         [{ contents_entities: undefined }, "contents_entities"],
         [{ contents_entities: Array(6).fill(entity(1)) }, "contents_entities"],
         [{ numbering_direction: "backwards" }, "numbering_direction"],
+        [{ view: "compact" }, "view"],
         [{ set_position_action: "button.feeder_cw" }, "set_position_action"],
         [{ cw_action: "switch.wrong_domain" }, "cw_action"],
         [{ ccw_action: { action: "invalid" } }, "ccw_action"],

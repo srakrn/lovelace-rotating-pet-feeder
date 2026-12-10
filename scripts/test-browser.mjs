@@ -16,7 +16,7 @@ const profile = mkdtempSync(join(tmpdir(), "feeder-browser-"));
 try {
   const result = spawnSync(browser, [
     "--headless", "--disable-background-networking", "--no-first-run", "--allow-file-access-from-files",
-    `--user-data-dir=${profile}`, "--dump-dom",
+    `--user-data-dir=${profile}`, "--virtual-time-budget=2000", "--dump-dom",
     new URL("../test/browser.html", import.meta.url).href,
   ], { encoding: "utf8", timeout: 30000 });
   if (result.error) throw result.error;
