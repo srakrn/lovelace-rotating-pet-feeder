@@ -1,0 +1,11 @@
+{
+  "name": "lovelace-rotating-pet-feeder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check:dist": "node scripts/build.mjs --check",
+    "test": "node scripts/test-browser.mjs"
+  }
+}
