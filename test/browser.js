@@ -275,8 +275,8 @@
     await test("Fed clears only the confirmed compartment and waits for HA state", async () => {
       const card = setup();
       equal(card.button("fed").textContent, "Mark as fed");
-      equal(card.button("fed").closest("section").contains(card.button("cw")), false);
-      equal(card.button("fed-help").textContent.includes("without rotating"), true);
+      equal(card.button("fed").closest('[role="group"]'), null);
+      equal(card.button("fed-help"), null);
       card.position(4);
       card.button("fed").click();
       await flush();
@@ -345,13 +345,36 @@
       });
       equal(wide.button("compartments").className, "list");
     });
-    await test("contents icons, labels and totals distinguish filled, empty, and unknown", () => {
+    await test("list rotation labels show destinations, respect numbering and wrap at both ends", async () => {
+      for (const direction of ["cw", "ccw"]) {
+        const card = setup({ view: "list", numbering_direction: direction });
+        const labels = () => ["cw", "ccw"].map((id) => card.button(id).textContent);
+        card.position(5);
+        equal(card.button("position").textContent, "");
+        equal(card.exposed(), ["Compartment 5"]);
+        equal(labels(), direction === "cw" ? ["CW → 4", "CCW → 6"] : ["CW → 6", "CCW → 4"]);
+        equal(card.button("cw").getAttribute("aria-label"),
+          `CW (clockwise) to compartment ${direction === "cw" ? 4 : 6}`);
+        card.position(1);
+        equal(labels(), direction === "cw" ? ["CW → 6", "CCW → 2"] : ["CW → 2", "CCW → 6"]);
+        card.position(6);
+        equal(labels(), direction === "cw" ? ["CW → 5", "CCW → 1"] : ["CW → 1", "CCW → 5"]);
+        card.button("cw").click();
+        equal(labels(), ["CW", "CCW"]);
+        card.position("unavailable");
+        equal(labels(), ["CW", "CCW"]);
+        await flush();
+        card.position(5);
+        card.button("switch-view").click();
+        equal(labels(), ["CW", "CCW"]);
+      }
+    });
+    await test("contents icons and labels distinguish filled, empty, and unknown without totals", () => {
       const card = setup();
-      equal(card.button("summary").textContent, "6 filled · 0 empty · 0 unknown");
+      equal(card.button("summary"), null);
       card.state(entity(1), "Empty");
       card.state(entity(2), undefined);
       card.state(entity(3), "   ");
-      equal(card.button("summary").textContent, "3 filled · 1 empty · 2 unknown");
       equal(card.slots().map((slot) => slot.dataset.contents), ["empty", "unknown", "unknown", "filled", "filled", "filled"]);
       equal(card.slots().slice(0, 4).map((slot) => slot.querySelector(".content-icon").textContent), ["○", "?", "?", "●"]);
       equal(card.slots()[1].getAttribute("aria-label"), "Edit compartment 2: Contents unknown");

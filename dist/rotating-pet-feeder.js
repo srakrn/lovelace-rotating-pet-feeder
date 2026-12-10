@@ -91,10 +91,10 @@
       ha-card { display: block; padding: 16px; }
       h2 { font-size: 1.25rem; margin: 0 0 8px; }
       p { margin: 0 0 12px; }
-      h3 { font-size: 1rem; margin: 0 0 6px; }
-      .overview { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between;
+      .overview { display: flex; flex-wrap: wrap; gap: 8px 16px;
         align-items: center; margin-bottom: 8px; }
       .overview p { margin: 0; }
+      #switch-view { margin-inline-start: auto; }
       #viewport { overflow-x: auto; margin-bottom: 16px; }
       #layout { margin: 0 auto; }
       #layout:not([data-list]) { width: clamp(var(--min-diameter), 100%, 26rem); }
@@ -148,9 +148,8 @@
     </style>
     <ha-card>
       <h2 id="title"></h2>
-      <p id="position" role="status"></p>
       <div class="overview">
-        <p id="summary"></p>
+        <p id="position" role="status"></p>
         <button type="button" id="switch-view" aria-controls="viewport">List view</button>
       </div>
       <div id="viewport">
@@ -160,18 +159,11 @@
         </div>
       </div>
       <div class="control-groups">
-        <section aria-labelledby="rotate-heading">
-          <h3 id="rotate-heading">Rotate tray</h3>
-          <div class="actions">
-            <button type="button" id="cw" disabled><span aria-hidden="true">↻ </span>Clockwise (CW)</button>
-            <button type="button" id="ccw" disabled><span aria-hidden="true">↺ </span>Counterclockwise (CCW)</button>
-          </div>
-        </section>
-        <section aria-labelledby="record-heading">
-          <h3 id="record-heading">Feeding record</h3>
-          <button type="button" id="fed" aria-describedby="fed-help" disabled>Mark as fed</button>
-          <p class="help" id="fed-help">Marks the exposed compartment empty without rotating the tray.</p>
-        </section>
+        <div class="actions" role="group" aria-label="Rotate tray">
+          <button type="button" id="cw" disabled>CW<span id="cw-next"></span></button>
+          <button type="button" id="ccw" disabled>CCW<span id="ccw-next"></span></button>
+        </div>
+        <button type="button" id="fed" disabled>Mark as fed</button>
       </div>
       <div id="editor" hidden>
         <form id="contents-form">
@@ -184,11 +176,10 @@
             <button type="button" id="cancel">Cancel</button>
           </div>
         </form>
-        <section id="position-correction" aria-labelledby="correction-heading" hidden>
-          <h3 id="correction-heading">Correct reported position</h3>
+        <div id="position-correction" role="group" aria-label="Correct reported position" hidden>
           <p class="help" id="correction-help">Choose this only if the selected compartment is already physically exposed. This does not rotate the tray or save contents edits.</p>
           <button type="button" id="set-position" aria-describedby="correction-help" hidden>Set as exposed</button>
-        </section>
+        </div>
       </div>
       <div id="message" role="alert"></div>
     </ha-card>`;
@@ -349,6 +340,7 @@
       ui.tray.className = list ? "list" : "tray";
       ui.opening.hidden = list;
       setText(ui["switch-view"], list ? "Tray view" : "List view");
+      this.#updateRotationLabels();
     }
 
     #entity(id) {
@@ -357,6 +349,23 @@
 
     #position() {
       return this.#config ? exposedPosition(this.#entity(this.#config.position)?.state, this.#config.contents.length) : null;
+    }
+
+    #nextPosition(from, direction) {
+      const count = this.#compartments.length;
+      const turn = direction === "cw" ? 1 : -1;
+      const numbering = this.#config.numbering === "cw" ? 1 : -1;
+      return (from - 1 - turn * numbering + count) % count + 1;
+    }
+
+    #updateRotationLabels() {
+      const ui = this.#ui;
+      const position = !this.#preview && ui.layout.hasAttribute("data-list") ? this.#position() : null;
+      for (const [direction, label] of [["cw", "CW (clockwise)"], ["ccw", "CCW (counterclockwise)"]]) {
+        const next = position === null ? null : this.#nextPosition(position, direction);
+        setText(ui[`${direction}-next`], next === null ? "" : ` → ${next}`);
+        ui[direction].setAttribute("aria-label", next === null ? label : `${label} to compartment ${next}`);
+      }
     }
 
     #helper(id) {
@@ -430,15 +439,13 @@
         this.#displayed = displayed;
       }
       setText(ui.position, preview ? "Waiting for Home Assistant to confirm the exposed compartment…"
-        : position === null ? "Exposed compartment: unknown" : `Exposed compartment: ${position}`);
-      const totals = { filled: 0, empty: 0, unknown: 0 };
+        : position === null ? "Feeder position unavailable" : "");
       this.#compartments.forEach(({ button, contents, icon, exposed }, index) => {
         const id = index + 1;
         const state = this.#helper(id)?.state;
         const current = id === position;
         const kind = unavailable(state) ? "unknown" : state === EMPTY ? "empty" : "filled";
         const food = kind === "unknown" ? "Contents unknown" : state;
-        totals[kind]++;
         button.dataset.contents = kind;
         setText(icon, CONTENT_ICONS[kind]);
         exposed.hidden = !current;
@@ -450,7 +457,7 @@
         button.setAttribute("aria-expanded", String(id === this.#editing));
         button.disabled = this.#pending;
       });
-      setText(ui.summary, `${totals.filled} filled · ${totals.empty} empty · ${totals.unknown} unknown`);
+      this.#updateRotationLabels();
       ui.cw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.cw);
       ui.ccw.disabled = this.#pending || Boolean(preview) || !this.#canCallAction(this.#config.ccw);
       ui.fed.disabled = this.#pending || position === null || !this.#canWrite(position);
@@ -517,10 +524,9 @@
       let preview;
       if (from !== null && count > 1) {
         const turn = direction === "cw" ? 1 : -1;
-        const numbering = this.#config.numbering === "cw" ? 1 : -1;
         preview = this.#preview = {
           from,
-          to: (from - 1 - turn * numbering + count) % count + 1,
+          to: this.#nextPosition(from, direction),
           offset: -turn * 360 / count,
           timer: setTimeout(() => {
             this.#clearPreview();
