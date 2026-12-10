@@ -1,0 +1,26 @@
+# Project guidance
+
+This repository is for a custom Home Assistant Lovelace card, not feeder firmware. See [README.md](README.md) for the user-facing behavior. The project starts with documentation only; there is no chosen build system or test runner yet.
+
+## Git workflow
+
+- Use `main` as the trunk. Commit early and often in small, focused commits. If a branch is needed, keep it short-lived and merge it back promptly; do not maintain a separate release branch.
+- Tag releases on `main` with annotated, `v`-prefixed semantic versions (for example, `v0.1.0`). Use a prerelease suffix for non-installable milestones and do not publish them as HACS releases.
+
+## HACS packaging
+
+- Distribute the card as a HACS **Dashboard** plugin. Build the browser-ready bundle as `dist/rotating-pet-feeder.js`; HACS accepts the repository name without the `lovelace-` prefix. Follow the [HACS dashboard publishing requirements](https://www.hacs.xyz/docs/publish/plugin/).
+- Before tagging an installable release, verify the card installs and loads through HACS. Publish a GitHub release from that tag with the built JavaScript bundle and release notes.
+
+## Behavior to preserve
+
+- Use **compartment** for a food slot and **exposed compartment** for the one the pet can access. Default to six compartments; don't hard-code six in rendering or position logic.
+- Keep compartment IDs stable when the tray rotates. Only the exposed indicator changes; contents stay associated with their original compartment. The tray is circular: moving past either end wraps to the other end.
+- Route CW and CCW through separate configured Home Assistant actions. Support physical `button` and helper `input_button` entities via their respective press actions. Don't infer that the tray moved just because a call succeeded.
+- Read the exposed position from Home Assistant. Handle unknown, unavailable, and out-of-range values without guessing a compartment. Don't treat missing contents data as a confirmed **Empty** state.
+- Persist compartment contents through Home Assistant rather than browser-local state. Editing a compartment changes only its contents. **Fed** clears only the confirmed exposed compartment and never triggers rotation. If there's no valid exposed position, disable **Fed**.
+- Give controls accessible names and distinguish the exposed compartment with more than color alone.
+
+## Verification when implementing
+
+Cover the default and a non-default tray size, both rotation actions, wraparound position updates, editing a non-exposed compartment, and **Fed** with both a valid and an unavailable position. Verify that rotation leaves contents unchanged and that **Fed** never calls either rotation action.
