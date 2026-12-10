@@ -57,8 +57,9 @@
       equal(window.customCards[0].type, "rotating-pet-feeder");
       equal(card.slots().length, 6);
       equal(card.exposed(), ["Compartment 1"]);
-      equal(card.slots()[0].querySelector(".badge").hidden, false);
-      equal(card.slots()[1].querySelector(".badge").hidden, true);
+      equal(card.slots()[0].innerText, "1\nFood 1");
+      equal(getComputedStyle(card.slots()[0]).borderTopWidth, "4px");
+      equal(getComputedStyle(card.slots()[1]).borderTopWidth, "2px");
     });
     await test("the exposed compartment is at 6 o'clock and CW/CCW numbering mirrors the ring", () => {
       for (const direction of ["cw", "ccw"]) {

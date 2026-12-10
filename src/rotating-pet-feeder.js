@@ -105,11 +105,10 @@
         display: flex; flex-direction: column; align-items: stretch; justify-content: center;
         text-align: center; line-height: 1.2; font-size: .85rem; border: 2px solid var(--tray-divider);
         background: var(--ha-card-background, var(--card-background-color, white)); }
-      .compartment[aria-current="true"] { border-color: var(--primary-color, currentColor); }
+      .compartment[aria-current="true"] { border: 4px solid var(--primary-color, currentColor); }
       .compartment .number { font-size: 1rem; font-weight: bold; }
       .compartment .food { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
         overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
-      .badge { font-weight: bold; }
       #edit-mode[aria-pressed="true"] { border-color: var(--primary-color, currentColor); font-weight: bold; }
       .actions { display: flex; flex-wrap: wrap; gap: 8px; }
       form { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--divider-color, #888); }
@@ -215,16 +214,13 @@
         label.textContent = String(id);
         const contents = document.createElement("span");
         contents.className = "food";
-        const exposed = document.createElement("span");
-        exposed.className = "badge";
-        exposed.textContent = "Exposed";
-        button.append(label, contents, exposed);
+        button.append(label, contents);
         button.onclick = () => {
           if (this.#config.setPosition && !this.#editMode) this.#setPosition(id);
           else this.#openEditor(id);
         };
         item.append(button);
-        return { item, button, contents, exposed };
+        return { item, button, contents };
       });
       this.#ui.tray.replaceChildren(...this.#compartments.map(({ item }) => item));
       this.#render();
@@ -290,7 +286,7 @@
         : canSetPosition ? "Tap a compartment to mark it exposed. This doesn't rotate the tray."
           : "Manual position control is unavailable. You can still edit contents.");
       setText(ui.position, position === null ? "Exposed compartment: unknown" : `Exposed compartment: ${position}`);
-      this.#compartments.forEach(({ button, contents, exposed }, index) => {
+      this.#compartments.forEach(({ button, contents }, index) => {
         const id = index + 1;
         const state = this.#helper(id)?.state;
         const current = id === position;
@@ -307,7 +303,6 @@
           button.setAttribute("aria-expanded", String(id === this.#editing));
         }
         button.disabled = this.#pending || (setMode && !canSetPosition);
-        exposed.hidden = !current;
       });
       ui.cw.disabled = this.#pending || !this.#canCallAction(this.#config.cw);
       ui.ccw.disabled = this.#pending || !this.#canCallAction(this.#config.ccw);
